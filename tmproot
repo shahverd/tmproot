@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# tmproot - throw-away overlay-root sandbox.
+#
+# Starts a shell in a private mount namespace whose root is an overlay on top
+# of your real root. Changes land in a RAM layer; the host is never modified.
+set -Eeuo pipefail
+
+SCRIPT="$(readlink -f "$0")"
+PROG="$(basename "$0")"
+
+die() { echo "$PROG: $*" >&2; exit 1; }
+
+if [[ "$EUID" -ne 0 ]]; then
+    exec sudo -- "$SCRIPT" "$@"
+fi
+
+# --------------------------------------------------
+# Inside the new namespace
+# --------------------------------------------------
+if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
+    WORK="$TMPROOT_INSIDE_WORK"
+    LOWER="$WORK/lower"; STATE="$WORK/state"; MERGED="$WORK/merged"
+
+    mount --make-rprivate /
+    mount -t tmpfs -o size=2G,mode=755 tmpfs "$STATE"
+    mkdir -p "$STATE/upper" "$STATE/work"
+
+    mount --bind / "$LOWER"
+    mount -o remount,bind,ro "$LOWER"
+    mount -t overlay overlay \
+        -o "lowerdir=$LOWER,upperdir=$STATE/upper,workdir=$STATE/work" \
+        "$MERGED"
+
+    mkdir -p "$MERGED"/{dev,proc,sys,run,tmp}
+    mount --rbind /dev "$MERGED/dev"
+    mount -t proc proc "$MERGED/proc"
+    mount -t sysfs sysfs "$MERGED/sys"
+
+    echo "Temporary environment ready. Changes vanish on exit."
+    exec chroot "$MERGED" /bin/bash -l
+fi
+
+# --------------------------------------------------
+# Host side
+# --------------------------------------------------
+modprobe overlay 2>/dev/null || true
+grep -qw overlay /proc/filesystems || die "kernel has no overlayfs support."
+
+WORK="$(mktemp -d /run/tmproot.XXXXXX)"
+mkdir -p "$WORK"/{lower,state,merged}
+trap 'rm -rf --one-file-system -- "$WORK"' EXIT
+
+TMPROOT_INSIDE_WORK="$WORK" unshare --mount --pid --fork "$SCRIPT" "$@"
