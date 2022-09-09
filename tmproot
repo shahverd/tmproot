@@ -8,11 +8,49 @@ set -Eeuo pipefail
 SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
 
+usage() {
+    cat <<EOF
+Usage:
+  $PROG [options] [-- command [args...]]
+
+Options:
+  -s, --size SIZE        Size cap of the RAM layer (default: 2G; 512M, 50%...)
+  -b, --bind SRC[:DST][:ro]
+                         Bind-mount a host path into the sandbox (repeatable).
+  -n, --no-net           Disable networking.
+  -H, --hostname NAME    Hostname inside the sandbox (default: "sandbox").
+  -h, --help             Show this help.
+
+Examples:
+  $PROG                               # throw-away shell in RAM
+  $PROG -b /home/me/src:/src:ro -- make test
+EOF
+}
+
 die() { echo "$PROG: $*" >&2; exit 1; }
 
 if [[ "$EUID" -ne 0 ]]; then
+    for a in "$@"; do
+        [[ "$a" == "--" ]] && break
+        if [[ "$a" == "-h" || "$a" == "--help" ]]; then usage; exit 0; fi
+    done
     exec sudo -- "$SCRIPT" "$@"
 fi
+
+SIZE="2G"; NO_NET=0; SB_HOSTNAME="sandbox"
+BINDS=(); CMD=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -s|--size)     SIZE="${2:?--size needs a value}"; shift 2 ;;
+        -b|--bind)     BINDS+=("${2:?--bind needs an argument}"); shift 2 ;;
+        -n|--no-net)   NO_NET=1; shift ;;
+        -H|--hostname) SB_HOSTNAME="${2:?--hostname needs a value}"; shift 2 ;;
+        -h|--help)     usage; exit 0 ;;
+        --)            shift; CMD=("$@"); break ;;
+        *)             usage >&2; die "unknown option: $1" ;;
+    esac
+done
 
 # --------------------------------------------------
 # Inside the new namespace
@@ -22,7 +60,7 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     LOWER="$WORK/lower"; STATE="$WORK/state"; MERGED="$WORK/merged"
 
     mount --make-rprivate /
-    mount -t tmpfs -o size=2G,mode=755 tmpfs "$STATE"
+    mount -t tmpfs -o "size=$SIZE,mode=755,nosuid" tmpfs "$STATE"
     mkdir -p "$STATE/upper" "$STATE/work"
 
     mount --bind / "$LOWER"
@@ -34,10 +72,30 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     mkdir -p "$MERGED"/{dev,proc,sys,run,tmp}
     mount --rbind /dev "$MERGED/dev"
     mount -t proc proc "$MERGED/proc"
-    mount -t sysfs sysfs "$MERGED/sys"
+    mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "$MERGED/sys"
 
-    echo "Temporary environment ready. Changes vanish on exit."
-    exec chroot "$MERGED" /bin/bash -l
+    for spec in "${BINDS[@]}"; do
+        ro=0
+        if [[ "$spec" == *:ro ]]; then ro=1; spec="${spec%:ro}"; fi
+        src="${spec%%:*}"; dst="$src"
+        [[ "$spec" == *:* ]] && dst="${spec#*:}"
+        [[ -e "$src" ]] || die "bind source does not exist: $src"
+        if [[ -d "$src" ]]; then mkdir -p "$MERGED/$dst"
+        else mkdir -p "$(dirname "$MERGED/$dst")"; touch "$MERGED/$dst"; fi
+        mount --rbind "$src" "$MERGED/$dst"
+        [[ "$ro" -eq 1 ]] && mount -o remount,ro,bind "$MERGED/$dst"
+    done
+
+    hostname "$SB_HOSTNAME" 2>/dev/null || true
+    [[ "$NO_NET" -eq 1 ]] && ip link set lo up 2>/dev/null || true
+
+    echo
+    echo "Temporary environment ready (hostname: $SB_HOSTNAME)."
+    echo "Changes live in RAM (cap $SIZE) and vanish on exit."
+    echo
+
+    [[ ${#CMD[@]} -gt 0 ]] || CMD=(/bin/bash -l)
+    exec chroot "$MERGED" "${CMD[@]}"
 fi
 
 # --------------------------------------------------
@@ -50,4 +108,7 @@ WORK="$(mktemp -d /run/tmproot.XXXXXX)"
 mkdir -p "$WORK"/{lower,state,merged}
 trap 'rm -rf --one-file-system -- "$WORK"' EXIT
 
-TMPROOT_INSIDE_WORK="$WORK" unshare --mount --pid --fork "$SCRIPT" "$@"
+UNSHARE_OPTS=(--mount --pid --fork --uts --ipc --kill-child)
+[[ "$NO_NET" -eq 1 ]] && UNSHARE_OPTS+=(--net)
+
+TMPROOT_INSIDE_WORK="$WORK" unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
