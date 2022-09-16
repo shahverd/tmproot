@@ -15,6 +15,8 @@ Usage:
 
 Options:
   -s, --size SIZE        Size cap of the RAM layer (default: 2G; 512M, 50%...)
+  -p, --persist DIR      Keep the layer in DIR instead of RAM; changes survive
+                         exit and are picked up again next time.
   -b, --bind SRC[:DST][:ro]
                          Bind-mount a host path into the sandbox (repeatable).
   -n, --no-net           Disable networking.
@@ -37,12 +39,13 @@ if [[ "$EUID" -ne 0 ]]; then
     exec sudo -- "$SCRIPT" "$@"
 fi
 
-SIZE="2G"; NO_NET=0; SB_HOSTNAME="sandbox"
+SIZE="2G"; PERSIST=""; NO_NET=0; SB_HOSTNAME="sandbox"
 BINDS=(); CMD=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -s|--size)     SIZE="${2:?--size needs a value}"; shift 2 ;;
+        -p|--persist)  PERSIST="${2:?--persist needs a directory}"; shift 2 ;;
         -b|--bind)     BINDS+=("${2:?--bind needs an argument}"); shift 2 ;;
         -n|--no-net)   NO_NET=1; shift ;;
         -H|--hostname) SB_HOSTNAME="${2:?--hostname needs a value}"; shift 2 ;;
@@ -57,10 +60,17 @@ done
 # --------------------------------------------------
 if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     WORK="$TMPROOT_INSIDE_WORK"
+    PERSIST="${TMPROOT_PERSIST:-}"
     LOWER="$WORK/lower"; STATE="$WORK/state"; MERGED="$WORK/merged"
 
     mount --make-rprivate /
-    mount -t tmpfs -o "size=$SIZE,mode=755,nosuid" tmpfs "$STATE"
+
+    if [[ -n "$PERSIST" ]]; then
+        mkdir -p "$PERSIST"
+        mount --bind "$PERSIST" "$STATE"
+    else
+        mount -t tmpfs -o "size=$SIZE,mode=755,nosuid" tmpfs "$STATE"
+    fi
     mkdir -p "$STATE/upper" "$STATE/work"
 
     mount --bind / "$LOWER"
@@ -70,9 +80,13 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
         "$MERGED"
 
     mkdir -p "$MERGED"/{dev,proc,sys,run,tmp}
+    chmod 1777 "$MERGED/tmp"
+
     mount --rbind /dev "$MERGED/dev"
+    mount --make-rslave "$MERGED/dev"
     mount -t proc proc "$MERGED/proc"
     mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "$MERGED/sys"
+    mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$MERGED/run"
 
     for spec in "${BINDS[@]}"; do
         ro=0
@@ -87,11 +101,21 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     done
 
     hostname "$SB_HOSTNAME" 2>/dev/null || true
-    [[ "$NO_NET" -eq 1 ]] && ip link set lo up 2>/dev/null || true
+
+    if [[ "$NO_NET" -eq 1 ]]; then
+        ip link set lo up 2>/dev/null || true
+    elif [[ -f /etc/resolv.conf ]]; then
+        rm -f "$MERGED/etc/resolv.conf"
+        cat /etc/resolv.conf > "$MERGED/etc/resolv.conf"
+    fi
 
     echo
     echo "Temporary environment ready (hostname: $SB_HOSTNAME)."
-    echo "Changes live in RAM (cap $SIZE) and vanish on exit."
+    if [[ -n "$PERSIST" ]]; then
+        echo "Changes are PERSISTED in: $PERSIST"
+    else
+        echo "Changes live in RAM (cap $SIZE) and vanish on exit."
+    fi
     echo
 
     [[ ${#CMD[@]} -gt 0 ]] || CMD=(/bin/bash -l)
@@ -101,6 +125,24 @@ fi
 # --------------------------------------------------
 # Host side
 # --------------------------------------------------
+for cmd in unshare mount chroot findmnt mktemp; do
+    command -v "$cmd" >/dev/null || die "required command not found: $cmd"
+done
+
+if [[ "$(findmnt -n -o FSTYPE --target /)" == "overlay" ]]; then
+    die "current root is already an overlay filesystem; aborting."
+fi
+
+if [[ -n "$PERSIST" ]]; then
+    PERSIST="$(readlink -f -- "$PERSIST")"
+    mkdir -p "$PERSIST"
+    pfs="$(findmnt -n -o FSTYPE --target "$PERSIST")"
+    [[ "$pfs" != "overlay" && "$pfs" != "vfat" && "$pfs" != "exfat" && "$pfs" != "ntfs"* ]] \
+        || die "layer directory is on unsupported filesystem type: $pfs"
+fi
+
+[[ "$(uname -s)" == "Linux" ]] || die "Linux only."
+[[ -d /run ]] || die "/run not found (Android/Termux is not supported)."
 modprobe overlay 2>/dev/null || true
 grep -qw overlay /proc/filesystems || die "kernel has no overlayfs support."
 
@@ -111,4 +153,4 @@ trap 'rm -rf --one-file-system -- "$WORK"' EXIT
 UNSHARE_OPTS=(--mount --pid --fork --uts --ipc --kill-child)
 [[ "$NO_NET" -eq 1 ]] && UNSHARE_OPTS+=(--net)
 
-TMPROOT_INSIDE_WORK="$WORK" unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
+TMPROOT_INSIDE_WORK="$WORK" TMPROOT_PERSIST="$PERSIST" unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
