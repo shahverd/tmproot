@@ -1,50 +1,80 @@
 #!/usr/bin/env bash
-# tmproot - throw-away overlay-root sandbox.
+# tmproot - overlay-root sandbox with throw-away and named, resumable sessions.
 #
-# Starts a shell in a private mount namespace whose root is an overlay on top
-# of your real root. Changes land in a RAM layer; the host is never modified.
+# Starts a shell (or a command) in a private mount/PID/UTS/IPC namespace whose
+# root is an overlay on top of your real root. Changes land in the overlay's
+# upper layer; the host is never modified.
 set -Eeuo pipefail
 
 SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
+HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"
+SESS_ROOT="$HOME_DIR/sessions"
 
 usage() {
     cat <<EOF
 Usage:
   $PROG [options] [-- command [args...]]
 
+Sessions:
+  -S, --session NAME     Use a named session. Created on first use, resumed
+                         afterwards; changes are kept on disk.
+  Sessions live in: $SESS_ROOT   (override with TMPROOT_HOME=/some/dir)
+
 Options:
-  -s, --size SIZE        Size cap of the RAM layer (default: 2G; 512M, 50%...)
+  -s, --size SIZE       Size cap of the RAM layer (default: 2G; 512M, 50%...)
   -p, --persist DIR      Keep the layer in DIR instead of RAM; changes survive
                          exit and are picked up again next time.
   -b, --bind SRC[:DST][:ro]
                          Bind-mount a host path into the sandbox (repeatable).
   -n, --no-net           Disable networking.
-  -H, --hostname NAME    Hostname inside the sandbox (default: "sandbox").
+  -H, --hostname NAME    Hostname inside the sandbox (default: session name,
+                         or "sandbox").
   -h, --help             Show this help.
+
+Environment:
+  TMPROOT_HOME           Base directory (default /var/lib/tmproot)
 
 Examples:
   $PROG                               # throw-away shell in RAM
-  $PROG -b /home/me/src:/src:ro -- make test
+  $PROG -S nodejs-test                # create or resume a named session
+  $PROG -S build -b /home/me/src:/src:ro -- make test
 EOF
 }
 
 die() { echo "$PROG: $*" >&2; exit 1; }
+valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 
+# --------------------------------------------------
+# Self-elevate: re-run via sudo/doas using the script's absolute path, so it
+# works even when found through $PATH (sudo's secure_path would hide it).
+# TMPROOT_* settings are forwarded because sudo resets the environment.
+# --------------------------------------------------
 if [[ "$EUID" -ne 0 ]]; then
     for a in "$@"; do
         [[ "$a" == "--" ]] && break
         if [[ "$a" == "-h" || "$a" == "--help" ]]; then usage; exit 0; fi
     done
-    exec sudo -- "$SCRIPT" "$@"
+    fwd=()
+    for v in TMPROOT_HOME; do
+        [[ -n "${!v:-}" ]] && fwd+=("$v=${!v}")
+    done
+    if command -v sudo >/dev/null 2>&1; then exec sudo -- env "${fwd[@]}" "$SCRIPT" "$@"
+    elif command -v doas >/dev/null 2>&1; then exec doas -- env "${fwd[@]}" "$SCRIPT" "$@"
+    else die "root is required and neither sudo nor doas was found."
+    fi
 fi
 
-SIZE="2G"; PERSIST=""; NO_NET=0; SB_HOSTNAME="sandbox"
+# --------------------------------------------------
+# Defaults + option parsing (host AND inside)
+# --------------------------------------------------
+SIZE="2G"; PERSIST=""; SESSION=""; NO_NET=0; SB_HOSTNAME=""
 BINDS=(); CMD=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -s|--size)     SIZE="${2:?--size needs a value}"; shift 2 ;;
+        -S|--session)  SESSION="${2:?--session needs a name}"; shift 2 ;;
+        -s|--size)   SIZE="${2:?--size needs a value}"; shift 2 ;;
         -p|--persist)  PERSIST="${2:?--persist needs a directory}"; shift 2 ;;
         -b|--bind)     BINDS+=("${2:?--bind needs an argument}"); shift 2 ;;
         -n|--no-net)   NO_NET=1; shift ;;
@@ -54,6 +84,8 @@ while [[ $# -gt 0 ]]; do
         *)             usage >&2; die "unknown option: $1" ;;
     esac
 done
+
+[[ -n "$SB_HOSTNAME" ]] || SB_HOSTNAME="${SESSION:-sandbox}"
 
 # --------------------------------------------------
 # Inside the new namespace
@@ -111,7 +143,9 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
 
     echo
     echo "Temporary environment ready (hostname: $SB_HOSTNAME)."
-    if [[ -n "$PERSIST" ]]; then
+    if [[ -n "$SESSION" ]]; then
+        echo "Session '$SESSION': changes are saved on exit."
+    elif [[ -n "$PERSIST" ]]; then
         echo "Changes are PERSISTED in: $PERSIST"
     else
         echo "Changes live in RAM (cap $SIZE) and vanish on exit."
@@ -125,12 +159,25 @@ fi
 # --------------------------------------------------
 # Host side
 # --------------------------------------------------
-for cmd in unshare mount chroot findmnt mktemp; do
+for cmd in unshare mount chroot findmnt mktemp flock; do
     command -v "$cmd" >/dev/null || die "required command not found: $cmd"
 done
 
+[[ -z "$SESSION" || -z "$PERSIST" ]] || die "use either --session or --persist, not both."
+
 if [[ "$(findmnt -n -o FSTYPE --target /)" == "overlay" ]]; then
     die "current root is already an overlay filesystem; aborting."
+fi
+
+if [[ -n "$SESSION" ]]; then
+    valid_name "$SESSION" || die "invalid session name: $SESSION"
+    mkdir -p "$SESS_ROOT/$SESSION"
+    chmod 700 "$SESS_ROOT" "$SESS_ROOT/$SESSION"
+    exec 9>"$SESS_ROOT/$SESSION/.lock"
+    flock -n 9 || die "session '$SESSION' is already running."
+    if [[ -d "$SESS_ROOT/$SESSION/data/upper" ]]; then echo "Resuming session '$SESSION'."
+    else echo "Creating new session '$SESSION'."; fi
+    PERSIST="$SESS_ROOT/$SESSION/data"
 fi
 
 if [[ -n "$PERSIST" ]]; then
