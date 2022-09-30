@@ -10,6 +10,7 @@ SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
 HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"
 SESS_ROOT="$HOME_DIR/sessions"
+QUIET=0
 
 usage() {
     cat <<EOF
@@ -19,6 +20,8 @@ Usage:
 Sessions:
   -S, --session NAME     Use a named session. Created on first use, resumed
                          afterwards; changes are kept on disk.
+      --save-as NAME     Run as a throw-away session, but on exit save the
+                         changes as new session NAME (resume with -S NAME).
   Sessions live in: $SESS_ROOT   (override with TMPROOT_HOME=/some/dir)
 
 Options:
@@ -30,6 +33,8 @@ Options:
   -n, --no-net           Disable networking.
   -H, --hostname NAME    Hostname inside the sandbox (default: session name,
                          or "sandbox").
+  -u, --user USER        Run the shell/command as USER (default: root).
+  -q, --quiet            Suppress banners and notices.
   -h, --help             Show this help.
 
 Environment:
@@ -37,12 +42,14 @@ Environment:
 
 Examples:
   $PROG                               # throw-away shell in RAM
-  $PROG -S nodejs-test                # create or resume a named session
+  $PROG --save-as nodejs-test         # throw-away, but keep the result
+  $PROG -S nodejs-test                # resume it later
   $PROG -S build -b /home/me/src:/src:ro -- make test
 EOF
 }
 
 die() { echo "$PROG: $*" >&2; exit 1; }
+say() { [[ "$QUIET" -eq 1 ]] || echo "$@"; }
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 
 # --------------------------------------------------
@@ -68,24 +75,28 @@ fi
 # --------------------------------------------------
 # Defaults + option parsing (host AND inside)
 # --------------------------------------------------
-SIZE="2G"; PERSIST=""; SESSION=""; NO_NET=0; SB_HOSTNAME=""
+SIZE="2G"; PERSIST=""; SESSION=""; SAVE_AS=""
+NO_NET=0; SB_HOSTNAME=""; RUN_USER=""
 BINDS=(); CMD=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -S|--session)  SESSION="${2:?--session needs a name}"; shift 2 ;;
-        -s|--size)   SIZE="${2:?--size needs a value}"; shift 2 ;;
+        --save-as)     SAVE_AS="${2:?--save-as needs a name}"; shift 2 ;;
+        -s|--size)     SIZE="${2:?--size needs a value}"; shift 2 ;;
         -p|--persist)  PERSIST="${2:?--persist needs a directory}"; shift 2 ;;
         -b|--bind)     BINDS+=("${2:?--bind needs an argument}"); shift 2 ;;
         -n|--no-net)   NO_NET=1; shift ;;
         -H|--hostname) SB_HOSTNAME="${2:?--hostname needs a value}"; shift 2 ;;
+        -u|--user)     RUN_USER="${2:?--user needs a value}"; shift 2 ;;
+        -q|--quiet)    QUIET=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         --)            shift; CMD=("$@"); break ;;
         *)             usage >&2; die "unknown option: $1" ;;
     esac
 done
 
-[[ -n "$SB_HOSTNAME" ]] || SB_HOSTNAME="${SESSION:-sandbox}"
+[[ -n "$SB_HOSTNAME" ]] || SB_HOSTNAME="${SESSION:-${SAVE_AS:-sandbox}}"
 
 # --------------------------------------------------
 # Inside the new namespace
@@ -141,19 +152,45 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
         cat /etc/resolv.conf > "$MERGED/etc/resolv.conf"
     fi
 
-    echo
-    echo "Temporary environment ready (hostname: $SB_HOSTNAME)."
+    say
+    say "Temporary environment ready (hostname: $SB_HOSTNAME)."
     if [[ -n "$SESSION" ]]; then
-        echo "Session '$SESSION': changes are saved on exit."
+        say "Session '$SESSION': changes are saved on exit."
+    elif [[ -n "$SAVE_AS" ]]; then
+        say "Changes live in RAM (cap $SIZE); they will be saved as session '$SAVE_AS' on exit."
     elif [[ -n "$PERSIST" ]]; then
-        echo "Changes are PERSISTED in: $PERSIST"
+        say "Changes are PERSISTED in: $PERSIST"
     else
-        echo "Changes live in RAM (cap $SIZE) and vanish on exit."
+        say "Changes live in RAM (cap $SIZE) and vanish on exit."
     fi
-    echo
+    say
 
     [[ ${#CMD[@]} -gt 0 ]] || CMD=(/bin/bash -l)
-    exec chroot "$MERGED" "${CMD[@]}"
+    if [[ -n "$RUN_USER" ]]; then
+        CMD=(su -l "$RUN_USER" -c "$(printf '%q ' "${CMD[@]}")")
+    fi
+    export HOME="${HOME:-/root}" TERM="${TERM:-xterm}"
+
+    # Not exec'd: a RAM layer must be saved afterwards.
+    set +e
+    chroot "$MERGED" "${CMD[@]}"
+    rc=$?
+    set -e
+
+    if [[ -n "$SAVE_AS" ]]; then
+        dest="$SESS_ROOT/$SAVE_AS/data"
+        say
+        say "Saving session '$SAVE_AS' (this can take a moment)..."
+        mkdir -p "$dest/work"
+        # --preserve=all keeps xattrs + whiteout nodes, which overlayfs needs.
+        if cp -a --preserve=all "$STATE/upper" "$dest/upper"; then
+            say "Saved. Resume with: $PROG -S $SAVE_AS"
+        else
+            echo "$PROG: saving session failed; partial data left in $dest" >&2
+            rc=1
+        fi
+    fi
+    exit "$rc"
 fi
 
 # --------------------------------------------------
@@ -163,7 +200,11 @@ for cmd in unshare mount chroot findmnt mktemp flock; do
     command -v "$cmd" >/dev/null || die "required command not found: $cmd"
 done
 
+[[ -z "$RUN_USER" ]] || id "$RUN_USER" >/dev/null 2>&1 || die "no such user: $RUN_USER"
+
 [[ -z "$SESSION" || -z "$PERSIST" ]] || die "use either --session or --persist, not both."
+[[ -z "$SESSION" || -z "$SAVE_AS" ]] || die "--save-as is for new throw-away sessions; with --session changes are saved automatically."
+[[ -z "$PERSIST" || -z "$SAVE_AS" ]] || die "--save-as cannot be combined with --persist."
 
 if [[ "$(findmnt -n -o FSTYPE --target /)" == "overlay" ]]; then
     die "current root is already an overlay filesystem; aborting."
@@ -175,9 +216,18 @@ if [[ -n "$SESSION" ]]; then
     chmod 700 "$SESS_ROOT" "$SESS_ROOT/$SESSION"
     exec 9>"$SESS_ROOT/$SESSION/.lock"
     flock -n 9 || die "session '$SESSION' is already running."
-    if [[ -d "$SESS_ROOT/$SESSION/data/upper" ]]; then echo "Resuming session '$SESSION'."
-    else echo "Creating new session '$SESSION'."; fi
+    if [[ -d "$SESS_ROOT/$SESSION/data/upper" ]]; then say "Resuming session '$SESSION'."
+    else say "Creating new session '$SESSION'."; fi
     PERSIST="$SESS_ROOT/$SESSION/data"
+fi
+
+if [[ -n "$SAVE_AS" ]]; then
+    valid_name "$SAVE_AS" || die "invalid session name: $SAVE_AS"
+    [[ ! -e "$SESS_ROOT/$SAVE_AS" ]] || die "session '$SAVE_AS' already exists (use -S $SAVE_AS to resume it, or rm it first)."
+    mkdir -p "$SESS_ROOT/$SAVE_AS"
+    chmod 700 "$SESS_ROOT" "$SESS_ROOT/$SAVE_AS"
+    exec 9>"$SESS_ROOT/$SAVE_AS/.lock"
+    flock -n 9
 fi
 
 if [[ -n "$PERSIST" ]]; then
@@ -195,9 +245,30 @@ grep -qw overlay /proc/filesystems || die "kernel has no overlayfs support."
 
 WORK="$(mktemp -d /run/tmproot.XXXXXX)"
 mkdir -p "$WORK"/{lower,state,merged}
-trap 'rm -rf --one-file-system -- "$WORK"' EXIT
+
+cleanup() {
+    rm -rf --one-file-system -- "$WORK" || true
+    # An aborted --save-as leaves an empty shell dir behind; remove it.
+    if [[ -n "$SAVE_AS" && ! -d "$SESS_ROOT/$SAVE_AS/data/upper" ]]; then
+        rm -rf --one-file-system -- "$SESS_ROOT/$SAVE_AS" || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+if [[ "$QUIET" -eq 0 ]]; then
+    echo "Workspace: $WORK"
+    echo "Starting temporary environment..."
+    echo "Do not run your package manager (apt/dnf/pacman...) on the host meanwhile."
+fi
 
 UNSHARE_OPTS=(--mount --pid --fork --uts --ipc --kill-child)
 [[ "$NO_NET" -eq 1 ]] && UNSHARE_OPTS+=(--net)
 
-TMPROOT_INSIDE_WORK="$WORK" TMPROOT_PERSIST="$PERSIST" unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
+export SESS_ROOT
+set +e
+TMPROOT_INSIDE_WORK="$WORK" TMPROOT_PERSIST="$PERSIST" \
+    unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
+rc=$?
+set -e
+exit "$rc"
