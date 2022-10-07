@@ -10,12 +10,15 @@ SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
 HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"
 SESS_ROOT="$HOME_DIR/sessions"
+TMP_ROOT="$HOME_DIR/tmp"
+MIN_FREE_GB="${TMPROOT_MIN_FREE_GB:-5}"    # warn when --disk has less free space
 QUIET=0
 
 usage() {
     cat <<EOF
 Usage:
   $PROG [options] [-- command [args...]]
+  $PROG clean                Remove leftover temporary disk layers
 
 Sessions:
   -S, --session NAME     Use a named session. Created on first use, resumed
@@ -25,6 +28,10 @@ Sessions:
   Sessions live in: $SESS_ROOT   (override with TMPROOT_HOME=/some/dir)
 
 Options:
+  -d, --disk             Keep the throw-away layer on disk (under
+                         $TMP_ROOT) instead of RAM. No size cap, survives
+                         crashes (see '$PROG clean'), and --save-as becomes an
+                         instant rename.
   -s, --size SIZE       Size cap of the RAM layer (default: 2G; 512M, 50%...)
   -p, --persist DIR      Keep the layer in DIR instead of RAM; changes survive
                          exit and are picked up again next time.
@@ -39,10 +46,12 @@ Options:
 
 Environment:
   TMPROOT_HOME           Base directory (default /var/lib/tmproot)
+  TMPROOT_MIN_FREE_GB    Warn when --disk has less free space than this (5)
 
 Examples:
   $PROG                               # throw-away shell in RAM
-  $PROG --save-as nodejs-test         # throw-away, but keep the result
+  $PROG --disk                        # throw-away shell on disk (big installs)
+  $PROG --disk --save-as nodejs-test  # throw-away, but keep the result
   $PROG -S nodejs-test                # resume it later
   $PROG -S build -b /home/me/src:/src:ro -- make test
 EOF
@@ -63,7 +72,7 @@ if [[ "$EUID" -ne 0 ]]; then
         if [[ "$a" == "-h" || "$a" == "--help" ]]; then usage; exit 0; fi
     done
     fwd=()
-    for v in TMPROOT_HOME; do
+    for v in TMPROOT_HOME TMPROOT_MIN_FREE_GB; do
         [[ -n "${!v:-}" ]] && fwd+=("$v=${!v}")
     done
     if command -v sudo >/dev/null 2>&1; then exec sudo -- env "${fwd[@]}" "$SCRIPT" "$@"
@@ -73,9 +82,30 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 # --------------------------------------------------
+# Subcommands (host only)
+# --------------------------------------------------
+if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
+    case "${1:-}" in
+        clean)
+            [[ -d "$TMP_ROOT" ]] || { echo "Nothing to clean."; exit 0; }
+            removed=0
+            for d in "$TMP_ROOT"/layer.*/; do
+                [[ -d "$d" ]] || continue
+                if ( exec 8>"$d/.lock"; flock -n 8 && rm -rf --one-file-system -- "$d" ); then
+                    echo "Removed: $d"; removed=$((removed + 1))
+                else
+                    echo "In use, skipped: $d"
+                fi
+            done
+            echo "Removed $removed leftover layer(s)."
+            exit 0 ;;
+    esac
+fi
+
+# --------------------------------------------------
 # Defaults + option parsing (host AND inside)
 # --------------------------------------------------
-SIZE="2G"; PERSIST=""; SESSION=""; SAVE_AS=""
+SIZE="2G"; PERSIST=""; SESSION=""; SAVE_AS=""; DISK=0
 NO_NET=0; SB_HOSTNAME=""; RUN_USER=""
 BINDS=(); CMD=()
 
@@ -83,6 +113,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -S|--session)  SESSION="${2:?--session needs a name}"; shift 2 ;;
         --save-as)     SAVE_AS="${2:?--save-as needs a name}"; shift 2 ;;
+        -d|--disk)     DISK=1; shift ;;
         -s|--size)     SIZE="${2:?--size needs a value}"; shift 2 ;;
         -p|--persist)  PERSIST="${2:?--persist needs a directory}"; shift 2 ;;
         -b|--bind)     BINDS+=("${2:?--bind needs an argument}"); shift 2 ;;
@@ -156,10 +187,14 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     say "Temporary environment ready (hostname: $SB_HOSTNAME)."
     if [[ -n "$SESSION" ]]; then
         say "Session '$SESSION': changes are saved on exit."
-    elif [[ -n "$SAVE_AS" ]]; then
-        say "Changes live in RAM (cap $SIZE); they will be saved as session '$SAVE_AS' on exit."
+    elif [[ "$DISK" -eq 1 && -n "$SAVE_AS" ]]; then
+        say "Changes live on disk (no size cap); they will be saved as session '$SAVE_AS' on exit."
+    elif [[ "$DISK" -eq 1 ]]; then
+        say "Changes live on disk (no size cap) and are deleted on exit."
     elif [[ -n "$PERSIST" ]]; then
         say "Changes are PERSISTED in: $PERSIST"
+    elif [[ -n "$SAVE_AS" ]]; then
+        say "Changes live in RAM (cap $SIZE); they will be saved as session '$SAVE_AS' on exit."
     else
         say "Changes live in RAM (cap $SIZE) and vanish on exit."
     fi
@@ -171,13 +206,14 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     fi
     export HOME="${HOME:-/root}" TERM="${TERM:-xterm}"
 
-    # Not exec'd: a RAM layer must be saved afterwards.
+    # Not exec'd: a RAM layer must be saved afterwards (disk layers are saved
+    # by the host side once this namespace is gone).
     set +e
     chroot "$MERGED" "${CMD[@]}"
     rc=$?
     set -e
 
-    if [[ -n "$SAVE_AS" ]]; then
+    if [[ -n "$SAVE_AS" && "$DISK" -eq 0 ]]; then
         dest="$SESS_ROOT/$SAVE_AS/data"
         say
         say "Saving session '$SAVE_AS' (this can take a moment)..."
@@ -205,10 +241,14 @@ done
 [[ -z "$SESSION" || -z "$PERSIST" ]] || die "use either --session or --persist, not both."
 [[ -z "$SESSION" || -z "$SAVE_AS" ]] || die "--save-as is for new throw-away sessions; with --session changes are saved automatically."
 [[ -z "$PERSIST" || -z "$SAVE_AS" ]] || die "--save-as cannot be combined with --persist."
+[[ "$DISK" -eq 0 || ( -z "$SESSION" && -z "$PERSIST" ) ]] || die "--disk is for throw-away layers; sessions and --persist are already on disk."
 
 if [[ "$(findmnt -n -o FSTYPE --target /)" == "overlay" ]]; then
     die "current root is already an overlay filesystem; aborting."
 fi
+
+KEEP_LAYER=0
+LAYER=""
 
 if [[ -n "$SESSION" ]]; then
     valid_name "$SESSION" || die "invalid session name: $SESSION"
@@ -230,6 +270,21 @@ if [[ -n "$SAVE_AS" ]]; then
     flock -n 9
 fi
 
+if [[ "$DISK" -eq 1 ]]; then
+    mkdir -p "$TMP_ROOT"
+    chmod 700 "$TMP_ROOT"
+    LAYER="$(mktemp -d "$TMP_ROOT/layer.XXXXXX")"
+    exec 7>"$LAYER/.lock"
+    flock -n 7
+    mkdir -p "$LAYER/data"
+    PERSIST="$LAYER/data"
+    avail_kb="$(df --output=avail -k "$TMP_ROOT" | tail -n1 | tr -d ' ')"
+    if (( avail_kb < MIN_FREE_GB * 1024 * 1024 )); then
+        echo "Warning: only $(numfmt --to=iec --from-unit=1024 "$avail_kb") free where the disk layer lives ($TMP_ROOT)." >&2
+        echo "         There is no size cap; filling the disk can hang the host." >&2
+    fi
+fi
+
 if [[ -n "$PERSIST" ]]; then
     PERSIST="$(readlink -f -- "$PERSIST")"
     mkdir -p "$PERSIST"
@@ -248,6 +303,9 @@ mkdir -p "$WORK"/{lower,state,merged}
 
 cleanup() {
     rm -rf --one-file-system -- "$WORK" || true
+    if [[ -n "$LAYER" && "$KEEP_LAYER" -eq 0 ]]; then
+        rm -rf --one-file-system -- "$LAYER" || true
+    fi
     # An aborted --save-as leaves an empty shell dir behind; remove it.
     if [[ -n "$SAVE_AS" && ! -d "$SESS_ROOT/$SAVE_AS/data/upper" ]]; then
         rm -rf --one-file-system -- "$SESS_ROOT/$SAVE_AS" || true
@@ -271,4 +329,21 @@ TMPROOT_INSIDE_WORK="$WORK" TMPROOT_PERSIST="$PERSIST" \
     unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
 rc=$?
 set -e
+
+# Disk-backed --save-as: the namespace is gone, so the layer can simply be
+# renamed into place (instant on the same filesystem).
+if [[ "$DISK" -eq 1 && -n "$SAVE_AS" && -d "$PERSIST/upper" ]]; then
+    dest="$SESS_ROOT/$SAVE_AS/data"
+    mkdir -p "$dest/work"
+    if [[ "$(stat -c %d "$PERSIST/upper")" == "$(stat -c %d "$dest")" ]] \
+       && mv -T "$PERSIST/upper" "$dest/upper"; then
+        say; say "Saved session '$SAVE_AS'. Resume with: $PROG -S $SAVE_AS"
+    elif cp -a --preserve=all "$PERSIST/upper" "$dest/upper"; then
+        say; say "Saved session '$SAVE_AS'. Resume with: $PROG -S $SAVE_AS"
+    else
+        KEEP_LAYER=1
+        echo "$PROG: saving session failed; your changes are still in $PERSIST/upper" >&2
+        rc=1
+    fi
+fi
 exit "$rc"
