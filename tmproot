@@ -18,6 +18,9 @@ usage() {
     cat <<EOF
 Usage:
   $PROG [options] [-- command [args...]]
+  $PROG list                 List sessions with size and last use
+  $PROG info NAME            Details about one session
+  $PROG rm NAME [NAME...]    Delete sessions
   $PROG clean                Remove leftover temporary disk layers
 
 Sessions:
@@ -60,6 +63,7 @@ EOF
 die() { echo "$PROG: $*" >&2; exit 1; }
 say() { [[ "$QUIET" -eq 1 ]] || echo "$@"; }
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+human_kb() { numfmt --to=iec --from-unit=1024 "${1:-0}" 2>/dev/null || echo "${1:-0}K"; }
 
 # --------------------------------------------------
 # Self-elevate: re-run via sudo/doas using the script's absolute path, so it
@@ -86,6 +90,39 @@ fi
 # --------------------------------------------------
 if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
     case "${1:-}" in
+        list|ls)
+            [[ -d "$SESS_ROOT" ]] || { echo "No sessions yet ($SESS_ROOT)."; exit 0; }
+            printf '%-22s %-8s %s\n' NAME SIZE LAST_USED
+            for d in "$SESS_ROOT"/*/; do
+                [[ -d "$d" ]] || continue
+                n="$(basename "$d")"
+                sz="$(du -sh "$d/data" 2>/dev/null | cut -f1)"
+                lu="$(stat -c %y "$d/.last_used" 2>/dev/null | cut -d. -f1)"
+                printf '%-22s %-8s %s\n' "$n" "${sz:-?}" "${lu:-never}"
+            done
+            exit 0 ;;
+        info)
+            n="${2:?usage: $PROG info NAME}"; valid_name "$n" || die "invalid name"
+            d="$SESS_ROOT/$n"; [[ -d "$d" ]] || die "no such session: $n"
+            echo "Session:   $n"
+            echo "Path:      $d/data"
+            echo "Size:      $(du -sh "$d/data" | cut -f1)"
+            echo "Created:   $(stat -c %w "$d" 2>/dev/null | cut -d. -f1)"
+            echo "Last used: $(stat -c %y "$d/.last_used" 2>/dev/null | cut -d. -f1)"
+            echo "Changed files (top level of upper layer):"
+            ls -A "$d/data/upper" 2>/dev/null | sed 's/^/  /'
+            exit 0 ;;
+        rm|delete)
+            shift; [[ $# -gt 0 ]] || die "usage: $PROG rm NAME [NAME...]"
+            for n in "$@"; do
+                valid_name "$n" || die "invalid name: $n"
+                d="$SESS_ROOT/$n"; [[ -d "$d" ]] || die "no such session: $n"
+                exec 8>"$d/.lock"
+                flock -n 8 || die "session '$n' is in use"
+                rm -rf --one-file-system -- "$d"
+                echo "Deleted session: $n"
+            done
+            exit 0 ;;
         clean)
             [[ -d "$TMP_ROOT" ]] || { echo "Nothing to clean."; exit 0; }
             removed=0
@@ -280,7 +317,7 @@ if [[ "$DISK" -eq 1 ]]; then
     PERSIST="$LAYER/data"
     avail_kb="$(df --output=avail -k "$TMP_ROOT" | tail -n1 | tr -d ' ')"
     if (( avail_kb < MIN_FREE_GB * 1024 * 1024 )); then
-        echo "Warning: only $(numfmt --to=iec --from-unit=1024 "$avail_kb") free where the disk layer lives ($TMP_ROOT)." >&2
+        echo "Warning: only $(human_kb "$avail_kb") free where the disk layer lives ($TMP_ROOT)." >&2
         echo "         There is no size cap; filling the disk can hang the host." >&2
     fi
 fi
@@ -310,6 +347,14 @@ cleanup() {
     if [[ -n "$SAVE_AS" && ! -d "$SESS_ROOT/$SAVE_AS/data/upper" ]]; then
         rm -rf --one-file-system -- "$SESS_ROOT/$SAVE_AS" || true
     fi
+    # Remember last use and size, so later runs can warn without scanning disks.
+    local n
+    for n in "$SESSION" "$SAVE_AS"; do
+        if [[ -n "$n" && -d "$SESS_ROOT/$n/data" ]]; then
+            touch "$SESS_ROOT/$n/.last_used" || true
+            du -sk "$SESS_ROOT/$n/data" 2>/dev/null | cut -f1 > "$SESS_ROOT/$n/.size_kb" || true
+        fi
+    done
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

@@ -11,3 +11,12 @@ when you exit.
     ./tmproot -S nodejs-test    # create, or resume later
 
 Named sessions keep their changes on disk under `/var/lib/tmproot/sessions`.
+
+## Managing sessions
+
+    ./tmproot list
+    ./tmproot info nodejs-test
+    ./tmproot rm nodejs-test
+
+Use `--disk` for big installs (no RAM cap) and `--save-as NAME` to keep the
+result of a throw-away run.
