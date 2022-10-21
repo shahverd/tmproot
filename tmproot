@@ -11,6 +11,8 @@ PROG="$(basename "$0")"
 HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"
 SESS_ROOT="$HOME_DIR/sessions"
 TMP_ROOT="$HOME_DIR/tmp"
+STALE_DAYS="${TMPROOT_STALE_DAYS:-30}"     # warn about sessions unused this long
+WARN_GB="${TMPROOT_WARN_GB:-10}"           # warn when sessions use more than this
 MIN_FREE_GB="${TMPROOT_MIN_FREE_GB:-5}"    # warn when --disk has less free space
 QUIET=0
 
@@ -18,7 +20,7 @@ usage() {
     cat <<EOF
 Usage:
   $PROG [options] [-- command [args...]]
-  $PROG list                 List sessions with size and last use
+  $PROG list                 List sessions with size, last use and status
   $PROG info NAME            Details about one session
   $PROG rm NAME [NAME...]    Delete sessions
   $PROG clean                Remove leftover temporary disk layers
@@ -49,6 +51,8 @@ Options:
 
 Environment:
   TMPROOT_HOME           Base directory (default /var/lib/tmproot)
+  TMPROOT_STALE_DAYS     Notify about sessions unused this many days (30)
+  TMPROOT_WARN_GB        Notify when all sessions together exceed this (10)
   TMPROOT_MIN_FREE_GB    Warn when --disk has less free space than this (5)
 
 Examples:
@@ -76,7 +80,7 @@ if [[ "$EUID" -ne 0 ]]; then
         if [[ "$a" == "-h" || "$a" == "--help" ]]; then usage; exit 0; fi
     done
     fwd=()
-    for v in TMPROOT_HOME TMPROOT_MIN_FREE_GB; do
+    for v in TMPROOT_HOME TMPROOT_STALE_DAYS TMPROOT_WARN_GB TMPROOT_MIN_FREE_GB; do
         [[ -n "${!v:-}" ]] && fwd+=("$v=${!v}")
     done
     if command -v sudo >/dev/null 2>&1; then exec sudo -- env "${fwd[@]}" "$SCRIPT" "$@"
@@ -86,20 +90,111 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 # --------------------------------------------------
+# Session metadata helpers (host side)
+# --------------------------------------------------
+# Modification time of the host's package database: changes whenever packages
+# are installed/upgraded/removed on the host.
+pkgdb_mtime() {
+    local f
+    for f in /var/lib/dpkg/status /usr/lib/sysimage/rpm/rpmdb.sqlite \
+             /var/lib/rpm/rpmdb.sqlite /var/lib/rpm/Packages \
+             /var/lib/pacman/local /lib/apk/db/installed /var/db/pkg; do
+        if [[ -e "$f" ]]; then stat -c %Y "$f"; return; fi
+    done
+    echo 0
+}
+
+release_id() {
+    ( . /etc/os-release 2>/dev/null; echo "${ID:-unknown}-${VERSION_ID:-rolling}" )
+}
+
+# Record what the host looked like when the session was created.
+write_baseline() {
+    local d="$1"
+    if [[ ! -e "$d/.base_release" ]]; then
+        release_id > "$d/.base_release"
+        pkgdb_mtime > "$d/.base_pkgdb"
+    fi
+}
+
+last_used_epoch() {
+    stat -c %Y "$SESS_ROOT/$1/.last_used" 2>/dev/null || stat -c %Y "$SESS_ROOT/$1"
+}
+
+# Prints: ok | any of: stale host-updated release-changed
+session_status() {
+    local n="$1" d="$SESS_ROOT/$1" out=() now lu
+    now="$(date +%s)"; lu="$(last_used_epoch "$n")"
+    if (( now - lu > STALE_DAYS * 86400 )); then out+=(stale); fi
+    if [[ -r "$d/.base_release" && "$(<"$d/.base_release")" != "$(release_id)" ]]; then
+        out+=(release-changed)
+    elif [[ -r "$d/.base_pkgdb" ]] && (( $(pkgdb_mtime) > $(<"$d/.base_pkgdb") )); then
+        out+=(host-updated)
+    fi
+    echo "${out[*]:-ok}"
+}
+
+count_orphan_layers() {
+    local d c=0
+    [[ -d "$TMP_ROOT" ]] || { echo 0; return; }
+    for d in "$TMP_ROOT"/layer.*/; do
+        [[ -d "$d" ]] || continue
+        if ( exec 6>"$d/.lock"; flock -n 6 ) 2>/dev/null; then c=$((c + 1)); fi
+    done
+    echo "$c"
+}
+
+# Shown at the start of every run.
+print_notices() {
+    local d n kb st reasons total=0 lines=() orphans
+    if [[ -d "$SESS_ROOT" ]]; then
+        for d in "$SESS_ROOT"/*/; do
+            [[ -d "$d" ]] || continue
+            n="$(basename "$d")"
+            kb=0; [[ -r "$d/.size_kb" ]] && kb="$(<"$d/.size_kb")"
+            total=$((total + kb))
+            st="$(session_status "$n")"
+            [[ "$st" == ok ]] && continue
+            reasons=""
+            [[ "$st" == *stale* ]] && reasons+="unused for $(( ($(date +%s) - $(last_used_epoch "$n")) / 86400 )) days; "
+            [[ "$st" == *host-updated* ]] && reasons+="host packages changed since it was created (may be out of sync); "
+            [[ "$st" == *release-changed* ]] && reasons+="host OS release changed since it was created (likely broken); "
+            lines+=("  - '$n' ($(human_kb "$kb")): ${reasons%; }")
+        done
+    fi
+    if (( ${#lines[@]} > 0 )); then
+        echo "Notice: these sessions may need attention:" >&2
+        printf '%s\n' "${lines[@]:0:5}" >&2
+        (( ${#lines[@]} > 5 )) && echo "  ... and $(( ${#lines[@]} - 5 )) more" >&2
+        echo "  See '$PROG list'; delete with '$PROG rm NAME'." >&2
+    fi
+    if (( total > WARN_GB * 1024 * 1024 )); then
+        echo "Notice: sessions use $(human_kb "$total") in total (limit $WARN_GB""G). See '$PROG list'." >&2
+    fi
+    orphans="$(count_orphan_layers)"
+    if (( orphans > 0 )); then
+        echo "Notice: $orphans leftover temporary layer(s) from earlier crashed runs. Run '$PROG clean'." >&2
+    fi
+}
+
+# --------------------------------------------------
 # Subcommands (host only)
 # --------------------------------------------------
 if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
     case "${1:-}" in
         list|ls)
             [[ -d "$SESS_ROOT" ]] || { echo "No sessions yet ($SESS_ROOT)."; exit 0; }
-            printf '%-22s %-8s %s\n' NAME SIZE LAST_USED
+            printf '%-22s %-8s %-19s %s\n' NAME SIZE LAST_USED STATUS
             for d in "$SESS_ROOT"/*/; do
                 [[ -d "$d" ]] || continue
                 n="$(basename "$d")"
                 sz="$(du -sh "$d/data" 2>/dev/null | cut -f1)"
                 lu="$(stat -c %y "$d/.last_used" 2>/dev/null | cut -d. -f1)"
-                printf '%-22s %-8s %s\n' "$n" "${sz:-?}" "${lu:-never}"
+                printf '%-22s %-8s %-19s %s\n' "$n" "${sz:-?}" "${lu:-never}" "$(session_status "$n")"
             done
+            echo
+            echo "Status: stale = unused > $STALE_DAYS days; host-updated = host packages changed since"
+            echo "creation; release-changed = host OS release differs (likely broken)."
             exit 0 ;;
         info)
             n="${2:?usage: $PROG info NAME}"; valid_name "$n" || die "invalid name"
@@ -109,6 +204,8 @@ if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
             echo "Size:      $(du -sh "$d/data" | cut -f1)"
             echo "Created:   $(stat -c %w "$d" 2>/dev/null | cut -d. -f1)"
             echo "Last used: $(stat -c %y "$d/.last_used" 2>/dev/null | cut -d. -f1)"
+            echo "Base OS:   $(cat "$d/.base_release" 2>/dev/null || echo unknown) (host now: $(release_id))"
+            echo "Status:    $(session_status "$n")"
             echo "Changed files (top level of upper layer):"
             ls -A "$d/data/upper" 2>/dev/null | sed 's/^/  /'
             exit 0 ;;
@@ -284,6 +381,8 @@ if [[ "$(findmnt -n -o FSTYPE --target /)" == "overlay" ]]; then
     die "current root is already an overlay filesystem; aborting."
 fi
 
+[[ "$QUIET" -eq 1 ]] || print_notices
+
 KEEP_LAYER=0
 LAYER=""
 
@@ -295,6 +394,7 @@ if [[ -n "$SESSION" ]]; then
     flock -n 9 || die "session '$SESSION' is already running."
     if [[ -d "$SESS_ROOT/$SESSION/data/upper" ]]; then say "Resuming session '$SESSION'."
     else say "Creating new session '$SESSION'."; fi
+    write_baseline "$SESS_ROOT/$SESSION"
     PERSIST="$SESS_ROOT/$SESSION/data"
 fi
 
@@ -305,6 +405,7 @@ if [[ -n "$SAVE_AS" ]]; then
     chmod 700 "$SESS_ROOT" "$SESS_ROOT/$SAVE_AS"
     exec 9>"$SESS_ROOT/$SAVE_AS/.lock"
     flock -n 9
+    write_baseline "$SESS_ROOT/$SAVE_AS"
 fi
 
 if [[ "$DISK" -eq 1 ]]; then
