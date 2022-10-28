@@ -37,12 +37,13 @@ Options:
                          $TMP_ROOT) instead of RAM. No size cap, survives
                          crashes (see '$PROG clean'), and --save-as becomes an
                          instant rename.
-  -s, --size SIZE       Size cap of the RAM layer (default: 2G; 512M, 50%...)
+  -s, --size SIZE        Size cap of the RAM layer (default: 2G; 512M, 50%...)
   -p, --persist DIR      Keep the layer in DIR instead of RAM; changes survive
                          exit and are picked up again next time.
   -b, --bind SRC[:DST][:ro]
                          Bind-mount a host path into the sandbox (repeatable).
   -n, --no-net           Disable networking.
+      --no-journal       Do not expose the host journal/syslog sockets.
   -H, --hostname NAME    Hostname inside the sandbox (default: session name,
                          or "sandbox").
   -u, --user USER        Run the shell/command as USER (default: root).
@@ -240,7 +241,7 @@ fi
 # Defaults + option parsing (host AND inside)
 # --------------------------------------------------
 SIZE="2G"; PERSIST=""; SESSION=""; SAVE_AS=""; DISK=0
-NO_NET=0; SB_HOSTNAME=""; RUN_USER=""
+NO_NET=0; NO_JOURNAL=0; SB_HOSTNAME=""; RUN_USER=""
 BINDS=(); CMD=()
 
 while [[ $# -gt 0 ]]; do
@@ -252,6 +253,7 @@ while [[ $# -gt 0 ]]; do
         -p|--persist)  PERSIST="${2:?--persist needs a directory}"; shift 2 ;;
         -b|--bind)     BINDS+=("${2:?--bind needs an argument}"); shift 2 ;;
         -n|--no-net)   NO_NET=1; shift ;;
+        --no-journal)  NO_JOURNAL=1; shift ;;
         -H|--hostname) SB_HOSTNAME="${2:?--hostname needs a value}"; shift 2 ;;
         -u|--user)     RUN_USER="${2:?--user needs a value}"; shift 2 ;;
         -q|--quiet)    QUIET=1; shift ;;
@@ -296,6 +298,14 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
     mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "$MERGED/sys"
     mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$MERGED/run"
 
+    # Fresh /run has no journal socket, so tools that log (and /dev/log, which
+    # points there) fail with "Failed to create stream fd". Share only the
+    # journal socket directory; D-Bus/systemd control sockets stay hidden.
+    if [[ "$NO_JOURNAL" -eq 0 && -d /run/systemd/journal ]]; then
+        mkdir -p "$MERGED/run/systemd/journal"
+        mount --rbind /run/systemd/journal "$MERGED/run/systemd/journal"
+    fi
+
     for spec in "${BINDS[@]}"; do
         ro=0
         if [[ "$spec" == *:ro ]]; then ro=1; spec="${spec%:ro}"; fi
@@ -308,7 +318,7 @@ if [[ -n "${TMPROOT_INSIDE_WORK:-}" ]]; then
         [[ "$ro" -eq 1 ]] && mount -o remount,ro,bind "$MERGED/$dst"
     done
 
-    hostname "$SB_HOSTNAME" 2>/dev/null || true
+    hostname "$SB_HOSTNAME" 2>/dev/null || echo "$SB_HOSTNAME" > /proc/sys/kernel/hostname 2>/dev/null || true
 
     if [[ "$NO_NET" -eq 1 ]]; then
         ip link set lo up 2>/dev/null || true
