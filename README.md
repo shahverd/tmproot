@@ -20,3 +20,9 @@ Named sessions keep their changes on disk under `/var/lib/tmproot/sessions`.
 
 Use `--disk` for big installs (no RAM cap) and `--save-as NAME` to keep the
 result of a throw-away run.
+
+## Notes
+
+- A plain `./tmproot` run prints a one-line tip pointing at `--help`.
+- Works on NixOS too (the shell is looked up inside the sandbox root).
+- Sessions warn at startup when they are stale or the host's packages changed.
