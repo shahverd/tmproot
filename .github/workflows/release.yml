@@ -23,7 +23,7 @@ jobs:
           cp ../tmproot_*_all.deb ../tmproot_*.orig.tar.gz ../tmproot_*.dsc ../tmproot_*.debian.tar.xz .
           sha256sum ./*.deb ./*.tar.gz ./*.dsc ./*.xz > SHA256SUMS
       - name: publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             *.deb
