@@ -13,7 +13,7 @@ jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: lint (shellcheck + man page)
         run: sudo apt-get install -y -q shellcheck groff-base && make lint
       - name: smoke tests
@@ -21,7 +21,7 @@ jobs:
   deb:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: build and lint the .deb
         run: |
           sudo apt-get install -y -q build-essential debhelper devscripts lintian
