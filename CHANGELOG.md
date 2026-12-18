@@ -9,6 +9,8 @@ When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
 ### Added
 - Bash completion (`completions/tmproot`): options, subcommands, session names,
   and commands after `--`; installed by `make install` and the `.deb`.
