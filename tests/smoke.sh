@@ -3,7 +3,7 @@
 # Smoke tests for tmproot. Needs root (or sudo) and overlayfs; skips otherwise.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-T="$PWD/tmproot"
+T="${TMPROOT_BIN:-$PWD/tmproot}"   # TMPROOT_BIN: test an installed copy
 export TMPROOT_HOME; TMPROOT_HOME="$(mktemp -d)"
 trap 'rm -rf "$TMPROOT_HOME" "${SRC:-}"' EXIT
 pass=0; fail=0

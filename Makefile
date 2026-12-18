@@ -5,7 +5,7 @@ MANDIR   = $(PREFIX)/share/man/man1
 DOCDIR   = $(PREFIX)/share/doc/tmproot
 VERSION := $(shell sed -n 's/^VERSION="\(.*\)"/\1/p' tmproot)
 
-.PHONY: all install uninstall lint test deb dist clean
+.PHONY: all install uninstall lint test deb orig source dist clean
 all:
 	@echo "Nothing to build. Try: make install | make test | make deb"
 
@@ -27,10 +27,18 @@ test:
 
 deb:
 	dpkg-buildpackage -us -uc -b
-	@echo "Built: ../tmproot_$(VERSION)_all.deb"
+	@echo "Built: ../tmproot_$(VERSION)-1_all.deb"
 
 dist:
 	git archive --prefix=tmproot-$(VERSION)/ -o tmproot-$(VERSION).tar.gz HEAD
+
+# Upstream tarball for a non-native Debian source package (no debian/ inside).
+orig:
+	git archive --prefix=tmproot-$(VERSION)/ -o ../tmproot_$(VERSION).orig.tar.gz HEAD -- . ':(exclude)debian'
+
+# Signed-ready source package: ../tmproot_<version>-1.dsc, .debian.tar.xz, _source.changes
+source: orig
+	dpkg-buildpackage -S -us -uc
 
 clean:
 	rm -f tmproot-*.tar.gz

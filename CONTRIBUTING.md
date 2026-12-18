@@ -23,8 +23,9 @@ command you ran, what you expected and what happened, and the output of
 
 1. Bump `VERSION` in `tmproot` and the version in `man/tmproot.1`.
 2. Add a section to `CHANGELOG.md` and an entry to `debian/changelog`
-   (`dch -v X.Y.Z` or edit by hand; the versions must match).
-3. `make lint && make test && make deb`, then install the `.deb` in a VM.
+   (`dch -v X.Y.Z-1`; the upstream part of the version must match `VERSION`,
+   and the Debian revision restarts at `-1` for every new upstream version).
+3. `make lint && make test && make deb source`, then install the `.deb` in a VM.
 4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release
    workflow builds the `.deb` and attaches it to a GitHub release.
 

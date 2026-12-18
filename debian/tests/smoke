@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run the upstream smoke tests against the installed package.
+set -e
+tmproot --version
+tmproot --help >/dev/null
+TMPROOT_BIN="$(command -v tmproot)" exec tests/smoke.sh

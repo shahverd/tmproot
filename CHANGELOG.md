@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
-`debian/changelog` together (see CONTRIBUTING.md).
+`debian/changelog` (upstream version `X.Y.Z`, Debian version `X.Y.Z-1`) together (see CONTRIBUTING.md).
 
 ## [0.1.0] - 2026-12-18
 

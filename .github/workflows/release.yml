@@ -14,19 +14,21 @@ jobs:
           v="$(sed -n 's/^VERSION="\(.*\)"/\1/p' tmproot)"
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != VERSION $v"; exit 1; }
           dv="$(dpkg-parsechangelog -S Version 2>/dev/null || head -1 debian/changelog | sed 's/.*(\(.*\)).*/\1/')"
-          [ "$dv" = "$v" ] || { echo "debian/changelog $dv != VERSION $v"; exit 1; }
+          [ "${dv%-*}" = "$v" ] || { echo "debian/changelog upstream version ${dv%-*} != VERSION $v"; exit 1; }
       - name: build
         run: |
           sudo apt-get install -y -q build-essential debhelper devscripts lintian
-          make deb dist
-          lintian --fail-on error ../tmproot_*_all.deb
-          cp ../tmproot_*_all.deb .
-          sha256sum ./*.deb ./*.tar.gz > SHA256SUMS
+          make deb dist source
+          lintian --fail-on error ../tmproot_*_all.deb ../tmproot_*_source.changes
+          cp ../tmproot_*_all.deb ../tmproot_*.orig.tar.gz ../tmproot_*.dsc ../tmproot_*.debian.tar.xz .
+          sha256sum ./*.deb ./*.tar.gz ./*.dsc ./*.xz > SHA256SUMS
       - name: publish release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             *.deb
             *.tar.gz
+            *.dsc
+            *.tar.xz
             SHA256SUMS
           generate_release_notes: true

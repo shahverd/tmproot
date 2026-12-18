@@ -1,0 +1,3 @@
+Tests: smoke
+Depends: tmproot
+Restrictions: needs-root, isolation-machine, allow-stderr
