@@ -26,11 +26,11 @@ jobs:
         run: |
           sudo apt-get install -y -q build-essential debhelper devscripts lintian
           make deb
-          lintian --fail-on error ../tmproot_*_all.deb
+          lintian --profile debian --fail-on error ../tmproot_*_all.deb
       - name: build and lint the source package
         run: |
           make source
-          lintian --fail-on error ../tmproot_*_source.changes
+          lintian --profile debian --fail-on error ../tmproot_*_source.changes
           dpkg-source --extract ../tmproot_*.dsc /tmp/srccheck
           test "$(dpkg-parsechangelog -S Version)" = "$(sed -n 's/^VERSION="\(.*\)"/\1/p' tmproot)-1"
       - name: install, remove and purge the .deb

@@ -10,6 +10,8 @@ When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 ## [Unreleased]
 
 ### Fixed
+- CI: run `lintian` with `--profile debian`, so the `unstable` distribution
+  in `debian/changelog` is no longer rejected on Ubuntu runners.
 - `TMPROOT_HOME` must now be an absolute path (and not `/`), since it is
   forwarded through `sudo`/`doas` and used for deletions.
 - `info` no longer prints a bare `-` or breaks on unusual file names when the
