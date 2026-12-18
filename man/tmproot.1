@@ -11,8 +11,16 @@ tmproot \- throw-away overlay-root sandbox with resumable named sessions
 .B tmproot
 starts a shell (or a command) in a private mount, PID, UTS and IPC namespace
 whose root is an overlay filesystem on top of the real root. Changes are
-written to the overlay's upper layer; the host is never modified. By default
-the layer lives in RAM and disappears on exit.
+written to the overlay's upper layer, so the host's root filesystem is not
+modified. By default the layer lives in RAM and disappears on exit.
+.PP
+The host's
+.I /dev
+and every path given with
+.B \-\-bind
+are shared with the host and are not isolated: writes to them are real. See
+.B NOTES
+below.
 .PP
 The program needs root and re-runs itself through
 .BR sudo (8)
@@ -106,8 +114,9 @@ tmproot \-S build \-b ~/src:/src:ro \-\- make test
 Only the root filesystem is used as the lower layer: other mounted filesystems
 (a separate /home, /boot or /var) appear empty inside the sandbox unless bound
 with \fB\-\-bind\fR. Do not run a package manager on the host while a sandbox is
-open. tmproot is a convenience tool, not a security boundary; do not use it to
-contain untrusted code.
+open. tmproot is a convenience tool, not a security boundary: the sandbox runs
+as root with the host's devices available, so do not use it to contain
+untrusted code.
 .SH FILES
 .TP
 .I /var/lib/tmproot/sessions
@@ -115,6 +124,10 @@ Saved sessions.
 .TP
 .I /var/lib/tmproot/tmp
 Temporary disk layers.
+.TP
+.I /run/tmproot.*
+Per-run work directories; leftovers from a killed run are removed by
+.BR clean .
 .SH BUGS
 Report bugs at https://github.com/shahverd/tmproot/issues
 .SH AUTHOR

@@ -4,8 +4,10 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Throw-away overlay-root sandbox for Linux. Start a shell whose root is an
-overlay on top of your real root; whatever you install or break inside is gone
-when you exit. Your host is never modified.
+overlay on top of your real root; whatever you install or break inside the
+root filesystem is gone when you exit. Changes to the root filesystem never
+reach the host. Two things are shared with it on purpose: the host's `/dev`
+and any path you bring in with `--bind`; writes there are real.
 
     ./tmproot
 
@@ -73,7 +75,7 @@ Named sessions keep their changes on disk under `/var/lib/tmproot/sessions`
     ./tmproot list                # name, size, last use, status
     ./tmproot info nodejs-test    # details about one session
     ./tmproot rm nodejs-test      # delete (refuses if the session is running)
-    ./tmproot clean               # remove temp layers left by crashed --disk runs
+    ./tmproot clean               # remove temp layers and work dirs left by killed runs
 
 Sessions warn at startup when they are stale, when the host's packages changed
 since they were created (they may be out of sync), or when the host OS release
@@ -97,6 +99,9 @@ changed (likely broken).
   host before anything is mounted, and a missing source fails immediately.
 - Don't run your package manager on the host while a sandbox is open: the
   overlay sees the host's files change underneath it.
+- **Shared with the host, so not isolated:** `/dev` (devices) and every
+  `--bind` path (read-write unless you add `:ro`). Anything a program writes
+  there, or to a device, affects the real machine.
 - `--no-net` gives the sandbox only a loopback interface.
 - The host journal socket is shared so logging works; use `--no-journal` to hide it.
 - A plain `./tmproot` run prints a one-line tip pointing at `--help`

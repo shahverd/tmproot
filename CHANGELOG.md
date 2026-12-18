@@ -9,6 +9,28 @@ When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 
 ## [Unreleased]
 
+### Fixed
+- The docs claimed "the host is never modified". That is not true for the
+  host's `/dev` and for `--bind` paths, which are shared with the host. README,
+  man page, `debian/control` and the script header now say so.
+- A run killed with `SIGKILL` left its work directory in `/run` behind forever.
+  The directory is now locked while the run lives, and `tmproot clean` removes
+  it afterwards (and skips it while the sandbox is still running).
+- `--persist` on a path that cannot be created now fails with a clear message.
+
+### Changed
+- `debian/control` depends on `mount` (not an Essential package on every
+  distribution). `util-linux` and `coreutils` are Essential and must not be
+  listed: `lintian` reports that as an error.
+- CI also builds, lints and installs the package on Debian 13 (trixie) and
+  Debian testing.
+
+### Added
+- Tests: a host listener that `--no-net` must not reach, `--no-journal`
+  against the real journal socket, two runs of one session, `rm` of a running
+  session, `clean` after a killed run, `--persist` on an invalid path, running
+  without sudo/doas, and sessions surviving a remove/purge/reinstall cycle.
+
 ## [0.1.1] - 2026-12-18
 
 ### Added

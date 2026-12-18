@@ -74,9 +74,31 @@ P="$TMPROOT_HOME/persist-test"
 out="$("$T" -q -p "$P" -- cat /tmproot-persist 2>&1)"
 [[ "$out" == p ]] && ok "--persist keeps changes in a directory" || nok "--persist: got '$out'"
 
-if [[ -d /run/systemd/journal ]]; then
-    check "journal socket dir is shared by default" "$T" -q -- test -d /run/systemd/journal
-    check "--no-journal hides the journal socket"  "$T" -q --no-journal -- sh -c '! test -e /run/systemd/journal'
+if [[ -S /run/systemd/journal/socket ]]; then   # host runs journald
+    check "journal socket is shared by default"   "$T" -q -- test -S /run/systemd/journal/socket
+    check "--no-journal hides the journal socket" "$T" -q --no-journal -- sh -c '! test -e /run/systemd/journal/socket && ! test -e /run/systemd/journal'
+else
+    echo "skip - journal tests need a host with /run/systemd/journal/socket"
+fi
+
+# --no-net must really cut the sandbox off from the host's network, not only
+# leave a loopback device: a listener on the host's 127.0.0.1 must be unreachable.
+if command -v python3 >/dev/null 2>&1; then
+    portf="$(mktemp)"
+    python3 -c 'import socket, sys
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(5); s.settimeout(30)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+while True:
+    try: s.accept()
+    except OSError: break' "$portf" &
+    lpid=$!
+    for _ in $(seq 50); do [[ -s "$portf" ]] && break; sleep 0.1; done
+    port="$(<"$portf")"
+    check "sandbox reaches a host listener by default"  "$T" -q -- bash -c "exec 3<>/dev/tcp/127.0.0.1/$port"
+    check "--no-net cannot reach a host listener"       bash -c "! '$T' -q -n -- bash -c 'exec 3<>/dev/tcp/127.0.0.1/$port'"
+    kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null; rm -f "$portf"
+else
+    echo "skip - network isolation test needs python3"
 fi
 
 # --- info, status notices, completion of session names ---------------------
@@ -111,6 +133,60 @@ kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null
 [[ ! -d "$TMPROOT_HOME/tmp/layer.orphan" ]] && ok "clean removes unused layers" || nok "clean: orphan still there"
 [[ -d "$TMPROOT_HOME/tmp/layer.busy" && "$out" == *"In use, skipped"* ]] && ok "clean skips layers in use" || nok "clean: busy layer handling: $out"
 rm -rf "$TMPROOT_HOME/tmp/layer.busy" "$P"
+
+# --- invalid layer directory ------------------------------------------------
+err="$("$T" -q -p /proc/no-such-dir/layer -- true 2>&1)"; rc=$?
+[[ $rc -ne 0 && "$err" == *"cannot create layer directory"* ]] && ok "--persist on an invalid path fails cleanly" || nok "--persist invalid path: rc=$rc '$err'"
+
+# --- concurrency, crashes, no sudo/doas (need real root to signal processes) --
+wait_locked() {   # wait_locked LOCKFILE: true once another process holds it
+    local i
+    for ((i = 0; i < 50; i++)); do
+        if [[ -e "$1" ]] && ! ( exec 8>"$1"; flock -n 8 ) 2>/dev/null; then return 0; fi
+        sleep 0.1
+    done
+    return 1
+}
+if [[ "$EUID" -eq 0 ]]; then
+    "$T" -q -S busy -- sleep 3 & busy_pid=$!
+    if wait_locked "$TMPROOT_HOME/sessions/busy/.lock"; then
+        err="$("$T" -q -S busy -- true 2>&1)"; rc=$?
+        [[ $rc -ne 0 && "$err" == *"already running"* ]] && ok "same session cannot run twice at once" || nok "concurrent session: rc=$rc '$err'"
+        err="$("$T" rm busy 2>&1)"; rc=$?
+        [[ $rc -ne 0 && "$err" == *"in use"* && -d "$TMPROOT_HOME/sessions/busy" ]] && ok "rm refuses a running session" || nok "rm running session: rc=$rc '$err'"
+    else
+        nok "running session never took its lock"
+    fi
+    wait "$busy_pid" 2>/dev/null
+    "$T" rm busy >/dev/null 2>&1 && [[ ! -e "$TMPROOT_HOME/sessions/busy" ]] && ok "session can be removed once it has stopped" || nok "rm after stop"
+
+    # kill -9 on the launcher leaves the sandbox running: its layer and work dir
+    # are 'in use' until it ends, and 'clean' must then remove both.
+    before="$(ls -d /run/tmproot.* 2>/dev/null | sort)"
+    "$T" -q --disk -- sleep 31 & crash_pid=$!
+    for _ in $(seq 50); do pgrep -f '^sleep 31$' >/dev/null && break; sleep 0.1; done
+    kill -9 "$crash_pid" 2>/dev/null; wait "$crash_pid" 2>/dev/null
+    out="$("$T" clean 2>&1)"
+    [[ "$out" == *"In use, skipped"* && -n "$(ls -A "$TMPROOT_HOME/tmp")" ]] && ok "clean leaves a still-running killed run alone" || nok "clean vs running sandbox: $out"
+    pkill -f '^sleep 31$'
+    for _ in $(seq 50); do pgrep -f '^sleep 31$' >/dev/null || break; sleep 0.1; done
+    sleep 0.5
+    out="$("$T" clean 2>&1)"
+    after="$(ls -d /run/tmproot.* 2>/dev/null | sort)"
+    [[ -z "$(ls -A "$TMPROOT_HOME/tmp")" && "$after" == "$before" ]] && ok "clean recovers after a killed run" || nok "clean after crash: $out / run dirs: $after"
+
+    # Without sudo and doas an unprivileged user gets a clear error, not a hang.
+    if command -v setpriv >/dev/null 2>&1; then
+        nb="$(mktemp -d)"; chmod 755 "$nb"; mkdir "$nb/bin"
+        for b in bash env readlink basename; do ln -s "$(command -v "$b")" "$nb/bin/$b"; done
+        cp "$T" "$nb/tmproot"; chmod 755 "$nb/tmproot"
+        err="$(setpriv --reuid=65534 --regid=65534 --clear-groups env PATH="$nb/bin" "$nb/bin/bash" "$nb/tmproot" -q -- true 2>&1)"; rc=$?
+        [[ $rc -ne 0 && "$err" == *"neither sudo nor doas"* ]] && ok "unprivileged run without sudo/doas fails clearly" || nok "no sudo/doas: rc=$rc '$err'"
+        rm -rf "$nb"
+    fi
+else
+    echo "skip - concurrency, crash and no-sudo tests need to run as root"
+fi
 
 # --- error paths -----------------------------------------------------------
 check "info on a missing session fails"   bash -c "! '$T' info no-such-session"
