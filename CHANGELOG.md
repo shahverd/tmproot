@@ -9,6 +9,8 @@ When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-18
+
 ### Fixed
 - The docs claimed "the host is never modified". That is not true for the
   host's `/dev` and for `--bind` paths, which are shared with the host. README,

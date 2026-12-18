@@ -8,7 +8,7 @@
 # and any --bind paths are shared with the host and are NOT isolated.
 set -Eeuo pipefail
 
-VERSION="0.1.1"
+VERSION="0.1.2"
 SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
 HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"

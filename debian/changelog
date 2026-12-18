@@ -1,3 +1,13 @@
+tmproot (0.1.2-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Correct the "host is never modified" claim: /dev and --bind paths are
+    shared with the host.
+  * Depend on mount.
+  * Remove stale /run/tmproot.* work directories with "tmproot clean".
+
+ -- Mostafa Shahverdy <shahverdy.m@gmail.com>  Fri, 18 Dec 2026 23:18:06 +0330
+
 tmproot (0.1.1-1) unstable; urgency=medium
 
   * New upstream release.
