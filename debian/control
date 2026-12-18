@@ -11,13 +11,14 @@ Rules-Requires-Root: no
 
 Package: tmproot
 Architecture: all
-Depends: ${misc:Depends}, bash (>= 4.4)
+Depends: ${misc:Depends}, bash (>= 4.4), mount
 Recommends: sudo | doas, iproute2
 Description: throw-away overlay-root sandbox with resumable sessions
  tmproot starts a shell (or a command) in a private mount, PID, UTS and IPC
  namespace whose root is an overlay on top of the real root. Whatever is
- installed or broken inside disappears on exit, and the host is never
- modified.
+ installed or broken inside disappears on exit; the host's root filesystem
+ is not modified. The host's /dev and any explicitly bind-mounted paths are
+ shared with the host, not isolated.
  .
  Changes can live in RAM or on disk, and can be kept as named sessions that
  are resumed later. Sessions are listed, inspected and removed with

@@ -36,6 +36,12 @@ left=0; for f in "${files[@]}"; do [[ -e "$f" ]] && { echo "left behind: $f"; le
 [[ -e /var/lib/tmproot/sessions/keep-me/upper/data ]] \
     && ok "sessions survive purge" || nok "sessions were deleted by purge"
 
+# Installing again after a purge must find the old sessions intact.
+apt-get install -y -q "$deb" >/dev/null
+[[ "$(cat /var/lib/tmproot/sessions/keep-me/upper/data)" == precious ]] \
+    && ok "sessions are intact after reinstall" || nok "sessions lost on reinstall"
+apt-get purge -y -q tmproot >/dev/null
+
 rm -rf /var/lib/tmproot
 echo "$pass passed, $fail failed"
 exit "$((fail > 0))"

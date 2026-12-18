@@ -4,7 +4,8 @@
 #
 # Starts a shell (or a command) in a private mount/PID/UTS/IPC namespace whose
 # root is an overlay on top of your real root. Changes land in the overlay's
-# upper layer; the host is never modified.
+# upper layer, so the host's root filesystem is not modified. The host's /dev
+# and any --bind paths are shared with the host and are NOT isolated.
 set -Eeuo pipefail
 
 VERSION="0.1.1"
@@ -229,17 +230,18 @@ if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
             done
             exit 0 ;;
         clean)
-            [[ -d "$TMP_ROOT" ]] || { echo "Nothing to clean."; exit 0; }
             removed=0
-            for d in "$TMP_ROOT"/layer.*/; do
-                [[ -d "$d" ]] || continue
+            # Disk layers of --disk runs, and the work directories in /run of
+            # runs that were killed before they could tidy up.
+            for d in "$TMP_ROOT"/layer.*/ /run/tmproot.*/; do
+                [[ -d "$d" && -f "$d/.lock" ]] || continue
                 if ( exec 8>"$d/.lock"; flock -n 8 && rm -rf --one-file-system -- "$d" ); then
                     echo "Removed: $d"; removed=$((removed + 1))
                 else
                     echo "In use, skipped: $d"
                 fi
             done
-            echo "Removed $removed leftover layer(s)."
+            echo "Removed $removed leftover item(s)."
             exit 0 ;;
     esac
 fi
@@ -482,8 +484,8 @@ if [[ "$DISK" -eq 1 ]]; then
 fi
 
 if [[ -n "$PERSIST" ]]; then
+    mkdir -p -- "$PERSIST" || die "cannot create layer directory: $PERSIST"
     PERSIST="$(readlink -f -- "$PERSIST")"
-    mkdir -p "$PERSIST"
     pfs="$(findmnt -n -o FSTYPE --target "$PERSIST")"
     [[ "$pfs" != "overlay" && "$pfs" != "vfat" && "$pfs" != "exfat" && "$pfs" != "ntfs"* ]] \
         || die "layer directory is on unsupported filesystem type: $pfs"
@@ -496,6 +498,10 @@ grep -qw overlay /proc/filesystems || die "kernel has no overlayfs support."
 
 WORK="$(mktemp -d /run/tmproot.XXXXXX)"
 chmod 700 "$WORK"
+# Held (inherited by the sandbox) until the run is over, so 'clean' can tell a
+# work dir left by a killed run from one that is still in use.
+exec 5>"$WORK/.lock"
+flock -n 5 || die "could not lock work directory $WORK"
 mkdir -p "$WORK"/{lower,state,merged}
 
 cleanup() {

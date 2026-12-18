@@ -18,6 +18,36 @@ jobs:
         run: sudo apt-get install -y -q shellcheck groff-base && make lint
       - name: smoke tests
         run: sudo tests/smoke.sh
+  # Build, lint and install the package on the Debian releases it targets.
+  # The sandbox itself (overlayfs) is exercised by the Ubuntu job above: a
+  # container's own root is an overlay, which tmproot refuses to run on.
+  debian:
+    name: debian-${{ matrix.release }}
+    runs-on: ubuntu-latest
+    container: debian:${{ matrix.release }}
+    continue-on-error: ${{ matrix.release == 'testing' }}   # moving target
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [trixie, testing]
+    steps:
+      - name: install tools
+        run: |
+          apt-get update -q
+          apt-get install -y -q git ca-certificates build-essential fakeroot debhelper devscripts lintian
+      - uses: actions/checkout@v7
+      - name: allow git to read the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: build and lint the packages
+        run: |
+          make deb source
+          lintian --profile debian --fail-on error ../tmproot_*_all.deb ../tmproot_*_source.changes
+      - name: install, run, remove and purge the .deb
+        run: |
+          tests/pkg-lifecycle.sh ../tmproot_*_all.deb
+          apt-get install -y -q ../tmproot_*_all.deb
+          tmproot --version
+
   deb:
     runs-on: ubuntu-latest
     steps:
