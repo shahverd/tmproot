@@ -17,7 +17,7 @@ jobs:
           [ "$dv" = "$v" ] || { echo "debian/changelog $dv != VERSION $v"; exit 1; }
       - name: build
         run: |
-          sudo apt-get install -y -q debhelper devscripts lintian
+          sudo apt-get install -y -q build-essential debhelper devscripts lintian
           make deb dist
           lintian --fail-on error ../tmproot_*_all.deb
           cp ../tmproot_*_all.deb .

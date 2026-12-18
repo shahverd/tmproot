@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: build and lint the .deb
         run: |
-          sudo apt-get install -y -q debhelper devscripts lintian
+          sudo apt-get install -y -q build-essential debhelper devscripts lintian
           make deb
           lintian --fail-on error ../tmproot_*_all.deb
       - name: install and run the .deb
