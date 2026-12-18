@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329  # cleanup() is invoked via trap
 # tmproot - overlay-root sandbox with throw-away and named, resumable sessions.
 #
 # Starts a shell (or a command) in a private mount/PID/UTS/IPC namespace whose
@@ -188,7 +189,8 @@ if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
             for d in "$SESS_ROOT"/*/; do
                 [[ -d "$d" ]] || continue
                 n="$(basename "$d")"
-                sz="$(du -sh "$d/data" 2>/dev/null | cut -f1)"
+                if [[ -r "$d/.size_kb" ]]; then sz="$(human_kb "$(<"$d/.size_kb")")"
+                else sz="$(du -sh "$d/data" 2>/dev/null | cut -f1)"; fi
                 lu="$(stat -c %y "$d/.last_used" 2>/dev/null | cut -d. -f1)"
                 printf '%-22s %-8s %-19s %s\n' "$n" "${sz:-?}" "${lu:-never}" "$(session_status "$n")"
             done
@@ -240,6 +242,7 @@ fi
 # Defaults + option parsing (host AND inside)
 # --------------------------------------------------
 ARGC=$#   # remember whether the user passed any arguments (for the tip below)
+ORIG_ARGS=("$@")   # option parsing below shifts "$@" away; the inner re-exec needs it
 SIZE="2G"; PERSIST=""; SESSION=""; SAVE_AS=""; DISK=0
 NO_NET=0; NO_JOURNAL=0; SB_HOSTNAME=""; RUN_USER=""
 BINDS=(); CMD=()
@@ -264,6 +267,25 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$SB_HOSTNAME" ]] || SB_HOSTNAME="${SESSION:-${SAVE_AS:-sandbox}}"
+[[ "$SIZE" =~ ^[0-9]+[kKmMgG%]?$ ]] || die "invalid --size '$SIZE' (examples: 512M, 4G, 50%)"
+
+# Resolve --bind specs to absolute SRC and DST up front, so a typo fails before
+# anything is mounted and relative paths (./src) land where the user expects.
+# Idempotent: it runs on the host and again inside the namespace.
+normalize_binds() {
+    local i spec mode src dst
+    for i in "${!BINDS[@]}"; do
+        spec="${BINDS[$i]}"; mode=""
+        if [[ "$spec" == *:ro ]]; then mode=":ro"; spec="${spec%:ro}"; fi
+        src="${spec%%:*}"; dst="$src"
+        [[ "$spec" == *:* ]] && dst="${spec#*:}"
+        [[ -e "$src" ]] || die "bind source does not exist: $src"
+        src="$(readlink -f -- "$src")"
+        [[ "$dst" == /* ]] || dst="$PWD/$dst"
+        BINDS[i]="$src:$dst$mode"
+    done
+}
+normalize_binds
 
 # --------------------------------------------------
 # Inner environment: runs inside the new namespaces
@@ -468,7 +490,7 @@ cleanup() {
     fi
     # An aborted --save-as leaves an empty shell dir behind; remove it.
     if [[ -n "$SAVE_AS" && ! -d "$SESS_ROOT/$SAVE_AS/data/upper" ]]; then
-        rm -rf --one-file-system -- "$SESS_ROOT/$SAVE_AS" || true
+        rm -rf --one-file-system -- "${SESS_ROOT:?}/$SAVE_AS" || true
     fi
     # Remember last use and size, so later runs can warn without scanning disks.
     local n
@@ -494,7 +516,7 @@ UNSHARE_OPTS=(--mount --pid --fork --uts --ipc --kill-child)
 export SESS_ROOT
 set +e
 TMPROOT_INSIDE_WORK="$WORK" TMPROOT_PERSIST="$PERSIST" \
-    unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "$@"
+    unshare "${UNSHARE_OPTS[@]}" "$SCRIPT" "${ORIG_ARGS[@]}"
 rc=$?
 set -e
 
