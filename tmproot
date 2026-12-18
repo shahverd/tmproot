@@ -11,6 +11,7 @@ VERSION="0.1.0"
 SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
 HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"
+[[ "$HOME_DIR" == /* && "$HOME_DIR" != "/" ]] || { echo "${0##*/}: TMPROOT_HOME must be an absolute path other than /" >&2; exit 1; }
 SESS_ROOT="$HOME_DIR/sessions"
 TMP_ROOT="$HOME_DIR/tmp"
 STALE_DAYS="${TMPROOT_STALE_DAYS:-30}"     # warn about sessions unused this long
@@ -207,12 +208,13 @@ if [[ -z "${TMPROOT_INSIDE_WORK:-}" ]]; then
             echo "Session:   $n"
             echo "Path:      $d/data"
             echo "Size:      $(du -sh "$d/data" | cut -f1)"
-            echo "Created:   $(stat -c %w "$d" 2>/dev/null | cut -d. -f1)"
+            created="$(stat -c %w "$d" 2>/dev/null | cut -d. -f1)"
+            echo "Created:   ${created:--}"
             echo "Last used: $(stat -c %y "$d/.last_used" 2>/dev/null | cut -d. -f1)"
             echo "Base OS:   $(cat "$d/.base_release" 2>/dev/null || echo unknown) (host now: $(release_id))"
             echo "Status:    $(session_status "$n")"
             echo "Changed files (top level of upper layer):"
-            ls -A "$d/data/upper" 2>/dev/null | sed 's/^/  /'
+            find "$d/data/upper" -mindepth 1 -maxdepth 1 -printf '  %f\n' 2>/dev/null
             exit 0 ;;
         rm|delete)
             shift; [[ $# -gt 0 ]] || die "usage: $PROG rm NAME [NAME...]"

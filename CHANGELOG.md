@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 `debian/changelog` (upstream version `X.Y.Z`, Debian version `X.Y.Z-1`) together (see CONTRIBUTING.md).
 
+## [Unreleased]
+
+### Fixed
+- `TMPROOT_HOME` must now be an absolute path (and not `/`), since it is
+  forwarded through `sudo`/`doas` and used for deletions.
+- `info` no longer prints a bare `-` or breaks on unusual file names when the
+  filesystem has no creation time.
+- `tests/pkg-lifecycle.sh`: removed a `grep -q` / `pipefail` race (SC2337).
+
+### Changed
+- Dependabot keeps the GitHub Actions versions up to date.
+
 ## [0.1.0] - 2026-12-18
 
 First tagged release.

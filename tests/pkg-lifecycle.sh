@@ -11,9 +11,10 @@ apt-get install -y -q "$deb" >/dev/null
 tmproot --version >/dev/null && ok "installed package runs (--version)" || nok "--version"
 tmproot --help >/dev/null && ok "--help works" || nok "--help"
 # dpkg -L lists the package's files even where the image excludes man pages
-dpkg -L tmproot | grep -qx /usr/share/man/man1/tmproot.1.gz && ok "man page shipped" || nok "man page missing"
+pkg_files="$(dpkg -L tmproot)"
+grep -qx /usr/share/man/man1/tmproot.1.gz <<<"$pkg_files" && ok "man page shipped" || nok "man page missing"
 
-mapfile -t files < <(dpkg -L tmproot | while read -r f; do [[ -f "$f" ]] && echo "$f"; done)
+mapfile -t files < <(while read -r f; do [[ -f "$f" ]] && echo "$f"; done <<<"$pkg_files")
 [[ ${#files[@]} -ge 3 ]] && ok "package owns ${#files[@]} files" || nok "unexpectedly few files"
 
 # A user's sessions must survive removal and purge.
