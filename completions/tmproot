@@ -1,0 +1,56 @@
+# shellcheck shell=bash
+# bash completion for tmproot.
+# Deliberately independent of the bash-completion package helpers.
+
+_tmproot_sessions() {
+    local dir="${TMPROOT_HOME:-/var/lib/tmproot}/sessions" d
+    [[ -d "$dir" && -r "$dir" ]] || return 0
+    for d in "$dir"/*/; do
+        [[ -d "$d" ]] && basename "$d"
+    done
+}
+
+_tmproot() {
+    local cur prev word i
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev=""
+    (( COMP_CWORD > 0 )) && prev="${COMP_WORDS[COMP_CWORD-1]}"
+    COMPREPLY=()
+
+    # After "--" the rest is a command line for the sandbox: complete commands.
+    for (( i = 1; i < COMP_CWORD; i++ )); do
+        if [[ "${COMP_WORDS[i]}" == "--" ]]; then
+            mapfile -t COMPREPLY < <(compgen -c -- "$cur")
+            return 0
+        fi
+    done
+
+    case "$prev" in
+        -S|--session|info|rm|delete)
+            mapfile -t COMPREPLY < <(compgen -W "$(_tmproot_sessions)" -- "$cur")
+            return 0 ;;
+        -p|--persist)
+            mapfile -t COMPREPLY < <(compgen -d -- "$cur")
+            return 0 ;;
+        -b|--bind)
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+            return 0 ;;
+        -u|--user)
+            mapfile -t COMPREPLY < <(compgen -u -- "$cur")
+            return 0 ;;
+        --save-as|-s|--size|-H|--hostname)
+            return 0 ;;   # free-form value
+    esac
+
+    word="-S --session --save-as -d --disk -s --size -p --persist -b --bind
+          -n --no-net --no-journal -H --hostname -u --user -q --quiet
+          -h --help -V --version --"
+    if [[ "$cur" == -* ]]; then
+        mapfile -t COMPREPLY < <(compgen -W "$word" -- "$cur")
+    elif (( COMP_CWORD == 1 )); then
+        mapfile -t COMPREPLY < <(compgen -W "list info rm clean" -- "$cur")
+    fi
+    return 0
+}
+
+complete -F _tmproot tmproot

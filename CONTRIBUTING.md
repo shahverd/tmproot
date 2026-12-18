@@ -10,12 +10,13 @@ command you ran, what you expected and what happened, and the output of
 
 ## Development
 
-    shellcheck -x -S warning tmproot tests/smoke.sh   # lint (or: make lint)
+    make lint                                         # shellcheck + man page check
     sudo tests/smoke.sh                               # needs root + overlayfs
 
 - The script is plain Bash; keep it `shellcheck`-clean at `-S warning`.
 - Add a test to `tests/smoke.sh` for behaviour you change.
-- Keep `--help`, `man/tmproot.1` and `README.md` in sync with new options.
+- Keep `--help`, `man/tmproot.1`, `README.md` and `completions/tmproot` in sync
+  with new options.
 - Never run the smoke tests against a machine where you can't afford a mistake;
   they mount filesystems.
 

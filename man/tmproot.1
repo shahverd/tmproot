@@ -39,7 +39,8 @@ and
 becomes an instant rename.
 .TP
 .BR \-s ", " \-\-size " " \fISIZE\fR
-Size cap of the RAM layer (default 2G; for example 512M or 50%).
+Size cap of the RAM layer (default 2G; for example 512M or 50%). The value
+must be greater than zero, and a percentage (of total RAM) cannot exceed 100%.
 .TP
 .BR \-p ", " \-\-persist " " \fIDIR\fR
 Like \fB\-\-session\fR, but keep the layer in an arbitrary directory.

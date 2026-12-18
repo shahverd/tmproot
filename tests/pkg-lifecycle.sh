@@ -13,6 +13,8 @@ tmproot --help >/dev/null && ok "--help works" || nok "--help"
 # dpkg -L lists the package's files even where the image excludes man pages
 pkg_files="$(dpkg -L tmproot)"
 grep -qx /usr/share/man/man1/tmproot.1.gz <<<"$pkg_files" && ok "man page shipped" || nok "man page missing"
+grep -qx /usr/share/bash-completion/completions/tmproot <<<"$pkg_files" && ok "bash completion shipped" || nok "bash completion missing"
+grep -qx /usr/share/doc/tmproot/changelog.gz <<<"$pkg_files" && ok "upstream changelog shipped" || nok "upstream changelog missing"
 
 mapfile -t files < <(while read -r f; do [[ -f "$f" ]] && echo "$f"; done <<<"$pkg_files")
 [[ ${#files[@]} -ge 3 ]] && ok "package owns ${#files[@]} files" || nok "unexpectedly few files"

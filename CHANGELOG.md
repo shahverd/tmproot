@@ -9,7 +9,18 @@ When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 
 ## [Unreleased]
 
+### Added
+- Bash completion (`completions/tmproot`): options, subcommands, session names,
+  and commands after `--`; installed by `make install` and the `.deb`.
+- README section comparing tmproot with `unshare`, `systemd-nspawn`/containers
+  and filesystem snapshots.
+- Smoke tests for `--user`, `--persist`, `--no-journal`, `info`, `clean`, the
+  stale / release-changed / host-updated notices, and completion.
+
 ### Fixed
+- `--size 0` (and `0G`, ...) was accepted, which makes tmpfs unlimited, and a
+  percentage above 100% was accepted too; either could exhaust the host's RAM.
+  Both are now rejected.
 - CI: run `lintian` with `--profile debian`, so the `unstable` distribution
   in `debian/changelog` is no longer rejected on Ubuntu runners.
 - `TMPROOT_HOME` must now be an absolute path (and not `/`), since it is
@@ -19,6 +30,7 @@ When releasing, update this file, `VERSION` in `tmproot`, `man/tmproot.1`, and
 - `tests/pkg-lifecycle.sh`: removed a `grep -q` / `pipefail` race (SC2337).
 
 ### Changed
+- The `.deb` now installs `CHANGELOG.md` as the upstream changelog.
 - Dependabot keeps the GitHub Actions versions up to date.
 
 ## [0.1.0] - 2026-12-18

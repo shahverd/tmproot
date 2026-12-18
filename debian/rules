@@ -5,6 +5,10 @@
 override_dh_auto_install:
 	$(MAKE) install DESTDIR=$(CURDIR)/debian/tmproot PREFIX=/usr
 
+# Ship the upstream changelog (CHANGELOG.md) as the package's upstream changelog.
+override_dh_installchangelogs:
+	dh_installchangelogs CHANGELOG.md
+
 # Nothing to build or test at package-build time (tests need root + overlayfs).
 override_dh_auto_build:
 override_dh_auto_test:
