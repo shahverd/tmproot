@@ -27,8 +27,5 @@ jobs:
           lintian --fail-on error ../tmproot_*_source.changes
           dpkg-source --extract ../tmproot_*.dsc /tmp/srccheck
           test "$(dpkg-parsechangelog -S Version)" = "$(sed -n 's/^VERSION="\(.*\)"/\1/p' tmproot)-1"
-      - name: install and run the .deb
-        run: |
-          sudo apt-get install -y ../tmproot_*_all.deb
-          tmproot --version
-          dpkg -L tmproot | grep -q "man1/tmproot.1.gz"
+      - name: install, remove and purge the .deb
+        run: sudo tests/pkg-lifecycle.sh ../tmproot_*_all.deb

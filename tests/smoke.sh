@@ -52,9 +52,21 @@ out="$("$T" -q -H boxy -- hostname 2>&1)"
 out="$("$T" -q -n -- sh -c 'ls /sys/class/net | tr "\n" " "' 2>&1)"
 [[ "$out" == "lo " ]] && ok "--no-net leaves only loopback" || nok "no-net: got '$out'"
 
+# --- error paths -----------------------------------------------------------
+check "info on a missing session fails"   bash -c "! '$T' info no-such-session"
+check "rm on a missing session fails"     bash -c "! '$T' rm no-such-session"
+check "rejects an invalid session name"   bash -c "! '$T' -q -S '../escape' -- true"
+check "--save-as refuses an existing name" bash -c "! '$T' -q --save-as t1 -- true"
+check "--session and --persist conflict"  bash -c "! '$T' -q -S a -p /tmp/x -- true"
+
 listing="$("$T" list)"
 [[ "$listing" == *$'\nt1 '* ]] && ok "list shows sessions" || nok "list"
 "$T" rm t1 t2 t3 >/dev/null && [[ -z "$(ls "$TMPROOT_HOME/sessions")" ]] && ok "rm deletes sessions" || nok "rm"
+
+# --- cleanup: nothing may stay mounted or on disk after the runs ------------
+"$T" -q --disk -- true
+[[ -z "$(ls -A "$TMPROOT_HOME/tmp" 2>/dev/null)" ]] && ok "--disk layer is removed after a run" || nok "leftover disk layer"
+! grep -q "$TMPROOT_HOME" /proc/mounts && ok "no mounts left behind" || nok "leftover mounts"
 
 echo "$pass passed, $fail failed"
 exit "$((fail > 0))"

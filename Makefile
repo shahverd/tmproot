@@ -19,7 +19,7 @@ uninstall:
 	rm -rf $(DESTDIR)$(DOCDIR)
 
 lint:
-	shellcheck -x -S warning tmproot tests/smoke.sh
+	shellcheck -x -S warning tmproot tests/smoke.sh tests/pkg-lifecycle.sh debian/tests/smoke
 	groff -man -Tutf8 -ww -z man/tmproot.1
 
 test:
