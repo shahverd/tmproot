@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_install:
+	$(MAKE) install DESTDIR=$(CURDIR)/debian/tmproot PREFIX=/usr
+
+# Nothing to build or test at package-build time (tests need root + overlayfs).
+override_dh_auto_build:
+override_dh_auto_test:

@@ -7,6 +7,7 @@
 # upper layer; the host is never modified.
 set -Eeuo pipefail
 
+VERSION="0.1.0"
 SCRIPT="$(readlink -f "$0")"
 PROG="$(basename "$0")"
 HOME_DIR="${TMPROOT_HOME:-/var/lib/tmproot}"
@@ -49,6 +50,7 @@ Options:
   -u, --user USER        Run the shell/command as USER (default: root).
   -q, --quiet            Suppress banners and notices.
   -h, --help             Show this help.
+  -V, --version          Show the version.
 
 Environment:
   TMPROOT_HOME           Base directory (default /var/lib/tmproot)
@@ -79,6 +81,7 @@ if [[ "$EUID" -ne 0 ]]; then
     for a in "$@"; do
         [[ "$a" == "--" ]] && break
         if [[ "$a" == "-h" || "$a" == "--help" ]]; then usage; exit 0; fi
+        if [[ "$a" == "-V" || "$a" == "--version" ]]; then echo "$PROG $VERSION"; exit 0; fi
     done
     fwd=()
     for v in TMPROOT_HOME TMPROOT_STALE_DAYS TMPROOT_WARN_GB TMPROOT_MIN_FREE_GB; do
@@ -261,6 +264,7 @@ while [[ $# -gt 0 ]]; do
         -u|--user)     RUN_USER="${2:?--user needs a value}"; shift 2 ;;
         -q|--quiet)    QUIET=1; shift ;;
         -h|--help)     usage; exit 0 ;;
+        -V|--version)  echo "$PROG $VERSION"; exit 0 ;;
         --)            shift; CMD=("$@"); break ;;
         *)             usage >&2; die "unknown option: $1" ;;
     esac

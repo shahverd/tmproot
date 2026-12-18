@@ -1,0 +1,2 @@
+# tmproot only stat()s /var/lib/dpkg/status to detect that host packages changed.
+tmproot: uses-dpkg-database-directly [usr/bin/tmproot]

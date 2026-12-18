@@ -1,0 +1,32 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: check tag matches version
+        run: |
+          v="$(sed -n 's/^VERSION="\(.*\)"/\1/p' tmproot)"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != VERSION $v"; exit 1; }
+          dv="$(dpkg-parsechangelog -S Version 2>/dev/null || head -1 debian/changelog | sed 's/.*(\(.*\)).*/\1/')"
+          [ "$dv" = "$v" ] || { echo "debian/changelog $dv != VERSION $v"; exit 1; }
+      - name: build
+        run: |
+          sudo apt-get install -y -q debhelper devscripts lintian
+          make deb dist
+          lintian --fail-on error ../tmproot_*_all.deb
+          cp ../tmproot_*_all.deb .
+          sha256sum ./*.deb ./*.tar.gz > SHA256SUMS
+      - name: publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            *.deb
+            *.tar.gz
+            SHA256SUMS
+          generate_release_notes: true

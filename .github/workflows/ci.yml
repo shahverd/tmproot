@@ -1,11 +1,28 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: shellcheck
-        run: shellcheck -x -S warning tmproot tests/smoke.sh
+      - name: lint (shellcheck + man page)
+        run: sudo apt-get install -y -q shellcheck groff-base && make lint
       - name: smoke tests
         run: sudo tests/smoke.sh
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and lint the .deb
+        run: |
+          sudo apt-get install -y -q debhelper devscripts lintian
+          make deb
+          lintian --fail-on error ../tmproot_*_all.deb
+      - name: install and run the .deb
+        run: |
+          sudo apt-get install -y ../tmproot_*_all.deb
+          tmproot --version
+          dpkg -L tmproot | grep -q "man1/tmproot.1.gz"

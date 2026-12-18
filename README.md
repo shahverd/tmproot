@@ -1,5 +1,8 @@
 # tmproot
 
+[![ci](https://github.com/shahverd/tmproot/actions/workflows/ci.yml/badge.svg)](https://github.com/shahverd/tmproot/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Throw-away overlay-root sandbox for Linux. Start a shell whose root is an
 overlay on top of your real root; whatever you install or break inside is gone
 when you exit. Your host is never modified.
@@ -18,6 +21,22 @@ project.
 - The root filesystem must not itself be an overlay. The layer directory can't
   live on overlay, vfat, exfat or ntfs.
 
+## Install
+
+**Debian / Ubuntu (.deb):** download the latest `tmproot_*_all.deb` from the
+[Releases page](https://github.com/shahverd/tmproot/releases) and run
+
+    sudo apt install ./tmproot_*_all.deb
+
+**From source (any distro):**
+
+    git clone https://github.com/shahverd/tmproot && cd tmproot
+    sudo make install            # to /usr/local; PREFIX=/usr to change
+    sudo make uninstall          # to remove again
+
+Or just run `./tmproot` straight from the checkout; nothing needs installing.
+Build your own package with `make deb` (needs `debhelper`).
+
 ## Quick start
 
     ./tmproot                         # throw-away shell, changes live in RAM (2G cap)
@@ -27,8 +46,7 @@ project.
     ./tmproot --disk --save-as demo   # throw-away run, but keep the result as session "demo"
     ./tmproot -b ~/src:/src:ro -- make test   # bind a host path (read-only) into the sandbox
 
-Run `./tmproot --help` for every option. To install system-wide, copy the
-script somewhere on your `PATH`, e.g. `sudo install -m 755 tmproot /usr/local/bin/`.
+Run `tmproot --help` (or `man tmproot` once installed) for every option.
 
 ## Sessions
 
@@ -76,7 +94,15 @@ untrusted code.
 
 ## Development
 
-    shellcheck -x -S warning tmproot tests/smoke.sh
-    sudo tests/smoke.sh        # needs root + overlayfs; skips itself otherwise
+    make lint      # shellcheck + man page check
+    make test      # sudo tests/smoke.sh; needs root + overlayfs
+    make deb       # build ../tmproot_<version>_all.deb
 
-CI runs both on every push.
+CI runs lint, tests and a `.deb` build on every push. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the release process (tag `vX.Y.Z` and
+the release workflow publishes the `.deb`). Vulnerabilities: see
+[SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,120 @@
+.TH TMPROOT 1 "December 2026" "tmproot 0.1.0" "User Commands"
+.SH NAME
+tmproot \- throw-away overlay-root sandbox with resumable named sessions
+.SH SYNOPSIS
+.B tmproot
+[\fIoptions\fR] [\fB\-\-\fR \fIcommand\fR [\fIargs\fR...]]
+.br
+.B tmproot
+\fBlist\fR | \fBinfo\fR \fINAME\fR | \fBrm\fR \fINAME\fR... | \fBclean\fR
+.SH DESCRIPTION
+.B tmproot
+starts a shell (or a command) in a private mount, PID, UTS and IPC namespace
+whose root is an overlay filesystem on top of the real root. Changes are
+written to the overlay's upper layer; the host is never modified. By default
+the layer lives in RAM and disappears on exit.
+.PP
+The program needs root and re-runs itself through
+.BR sudo (8)
+or
+.BR doas (1)
+when started as a normal user.
+.SH OPTIONS
+.TP
+.BR \-S ", " \-\-session " " \fINAME\fR
+Use a named session. It is created on first use and resumed afterwards;
+changes are kept on disk.
+.TP
+.BI \-\-save\-as " NAME"
+Run as a throw-away session, but save the changes as new session
+.I NAME
+on exit.
+.TP
+.BR \-d ", " \-\-disk
+Keep the throw-away layer on disk instead of in RAM. There is no size cap, the
+layer survives crashes (see
+.BR clean ),
+and
+.B \-\-save\-as
+becomes an instant rename.
+.TP
+.BR \-s ", " \-\-size " " \fISIZE\fR
+Size cap of the RAM layer (default 2G; for example 512M or 50%).
+.TP
+.BR \-p ", " \-\-persist " " \fIDIR\fR
+Like \fB\-\-session\fR, but keep the layer in an arbitrary directory.
+.TP
+.BR \-b ", " \-\-bind " " \fISRC\fR[:\fIDST\fR][:ro]
+Bind-mount a host path into the sandbox. May be repeated. Relative paths are
+resolved against the current directory.
+.TP
+.BR \-n ", " \-\-no\-net
+Give the sandbox only a loopback network interface.
+.TP
+.B \-\-no\-journal
+Do not expose the host journal and syslog sockets.
+.TP
+.BR \-H ", " \-\-hostname " " \fINAME\fR
+Hostname inside the sandbox (default: the session name, or "sandbox").
+.TP
+.BR \-u ", " \-\-user " " \fIUSER\fR
+Run the shell or command as \fIUSER\fR (default: root).
+.TP
+.BR \-q ", " \-\-quiet
+Suppress banners and notices.
+.TP
+.BR \-h ", " \-\-help
+Show usage.
+.TP
+.BR \-V ", " \-\-version
+Show the version.
+.SH COMMANDS
+.TP
+.B list
+List sessions with size, last use and status.
+.TP
+\fBinfo\fR \fINAME\fR
+Show details about one session.
+.TP
+\fBrm\fR \fINAME\fR...
+Delete sessions. A running session is refused.
+.TP
+.B clean
+Remove temporary disk layers left behind by crashed runs.
+.SH ENVIRONMENT
+.TP
+.B TMPROOT_HOME
+Base directory for sessions and disk layers (default /var/lib/tmproot).
+.TP
+.B TMPROOT_STALE_DAYS
+Warn about sessions unused this many days (default 30).
+.TP
+.B TMPROOT_WARN_GB
+Warn when all sessions together exceed this size in GiB (default 10).
+.TP
+.B TMPROOT_MIN_FREE_GB
+Warn when \fB\-\-disk\fR has less free space than this, in GiB (default 5).
+.SH EXAMPLES
+.nf
+tmproot                              # throw-away shell in RAM
+tmproot \-\-disk \-\-save\-as nodejs\-test
+tmproot \-S nodejs\-test               # resume it later
+tmproot \-S build \-b ~/src:/src:ro \-\- make test
+.fi
+.SH NOTES
+Only the root filesystem is used as the lower layer: other mounted filesystems
+(a separate /home, /boot or /var) appear empty inside the sandbox unless bound
+with \fB\-\-bind\fR. Do not run a package manager on the host while a sandbox is
+open. tmproot is a convenience tool, not a security boundary; do not use it to
+contain untrusted code.
+.SH FILES
+.TP
+.I /var/lib/tmproot/sessions
+Saved sessions.
+.TP
+.I /var/lib/tmproot/tmp
+Temporary disk layers.
+.SH BUGS
+Report bugs at https://github.com/shahverd/tmproot/issues
+.SH AUTHOR
+shahverd

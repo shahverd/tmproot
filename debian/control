@@ -1,0 +1,27 @@
+Source: tmproot
+Section: admin
+Priority: optional
+Maintainer: shahverd <shahverd@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/shahverd/tmproot
+Vcs-Git: https://github.com/shahverd/tmproot.git
+Vcs-Browser: https://github.com/shahverd/tmproot
+Rules-Requires-Root: no
+
+Package: tmproot
+Architecture: all
+Depends: ${misc:Depends}, bash (>= 4.4)
+Recommends: sudo | doas
+Description: throw-away overlay-root sandbox with resumable sessions
+ tmproot starts a shell (or a command) in a private mount, PID, UTS and IPC
+ namespace whose root is an overlay on top of the real root. Whatever is
+ installed or broken inside disappears on exit, and the host is never
+ modified.
+ .
+ Changes can live in RAM or on disk, and can be kept as named sessions that
+ are resumed later. Sessions are listed, inspected and removed with
+ subcommands, and tmproot warns when a session is stale or out of sync with
+ the host's packages.
+ .
+ It is a convenience tool, not a security boundary.
