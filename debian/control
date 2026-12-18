@@ -1,7 +1,7 @@
 Source: tmproot
 Section: admin
 Priority: optional
-Maintainer: shahverd <shahverd@users.noreply.github.com>
+Maintainer: Mostafa Shahverdy <shahverdy.m@gmail.com>
 Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.6.2
 Homepage: https://github.com/shahverd/tmproot
