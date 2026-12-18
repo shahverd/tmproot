@@ -40,7 +40,8 @@ Options:
                          $TMP_ROOT) instead of RAM. No size cap, survives
                          crashes (see '$PROG clean'), and --save-as becomes an
                          instant rename.
-  -s, --size SIZE        Size cap of the RAM layer (default: 2G; 512M, 50%...)
+  -s, --size SIZE        Size cap of the RAM layer (default: 2G; 512M, 50%...).
+                         Must be above zero; a percentage is of total RAM (max 100%).
   -p, --persist DIR      Like --session, but keep the layer in an arbitrary DIR.
   -b, --bind SRC[:DST][:ro]
                          Bind-mount a host path into the sandbox (repeatable).
@@ -273,7 +274,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$SB_HOSTNAME" ]] || SB_HOSTNAME="${SESSION:-${SAVE_AS:-sandbox}}"
-[[ "$SIZE" =~ ^[0-9]+[kKmMgG%]?$ ]] || die "invalid --size '$SIZE' (examples: 512M, 4G, 50%)"
+# tmpfs treats size=0 as "no limit", and a percentage above 100 exceeds all RAM;
+# either would let a RAM layer exhaust the host's memory, so refuse both.
+if [[ "$SIZE" =~ ^([0-9]+)([kKmMgG%]?)$ ]]; then
+    size_num=$((10#${BASH_REMATCH[1]})); size_unit="${BASH_REMATCH[2]}"
+    (( size_num > 0 )) || die "invalid --size '$SIZE' (must be greater than zero)"
+    [[ "$size_unit" != "%" ]] || (( size_num <= 100 )) || die "invalid --size '$SIZE' (a percentage cannot exceed 100%)"
+else
+    die "invalid --size '$SIZE' (examples: 512M, 4G, 50%)"
+fi
 
 # Resolve --bind specs to absolute SRC and DST up front, so a typo fails before
 # anything is mounted and relative paths (./src) land where the user expects.

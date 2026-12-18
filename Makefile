@@ -2,6 +2,7 @@ PREFIX  ?= /usr/local
 DESTDIR ?=
 BINDIR   = $(PREFIX)/bin
 MANDIR   = $(PREFIX)/share/man/man1
+COMPDIR  = $(PREFIX)/share/bash-completion/completions
 DOCDIR   = $(PREFIX)/share/doc/tmproot
 VERSION := $(shell sed -n 's/^VERSION="\(.*\)"/\1/p' tmproot)
 
@@ -12,14 +13,15 @@ all:
 install:
 	install -Dm755 tmproot   $(DESTDIR)$(BINDIR)/tmproot
 	install -Dm644 man/tmproot.1 $(DESTDIR)$(MANDIR)/tmproot.1
+	install -Dm644 completions/tmproot $(DESTDIR)$(COMPDIR)/tmproot
 	install -Dm644 README.md $(DESTDIR)$(DOCDIR)/README.md
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/tmproot $(DESTDIR)$(MANDIR)/tmproot.1
+	rm -f $(DESTDIR)$(BINDIR)/tmproot $(DESTDIR)$(MANDIR)/tmproot.1 $(DESTDIR)$(COMPDIR)/tmproot
 	rm -rf $(DESTDIR)$(DOCDIR)
 
 lint:
-	shellcheck -x -S warning tmproot tests/smoke.sh tests/pkg-lifecycle.sh debian/tests/smoke
+	shellcheck -x -S warning tmproot tests/smoke.sh tests/pkg-lifecycle.sh debian/tests/smoke completions/tmproot
 	groff -man -Tutf8 -ww -z man/tmproot.1
 
 test:

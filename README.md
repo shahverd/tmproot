@@ -21,6 +21,20 @@ project.
 - The root filesystem must not itself be an overlay. The layer directory can't
   live on overlay, vfat, exfat or ntfs.
 
+## How it differs from other tools
+
+- **`unshare` / `chroot` alone** give you namespaces or a changed root, but
+  nothing records or discards changes: you still edit the real filesystem.
+- **`systemd-nspawn`, Docker, Podman** run a separate OS tree or image, which
+  you have to prepare first (debootstrap, a base image, ...). tmproot instead
+  reuses the system you are already running as a read-only base, so there is
+  nothing to build or pull, and what you try is what your machine really has.
+- **Snapshots (LVM, Btrfs, ZFS)** need a specific storage setup and root-level
+  rollback. tmproot works on any filesystem that can be an overlay lower layer.
+
+The trade-off is isolation: tmproot is a convenience sandbox, not a security
+boundary (see below).
+
 ## Install
 
 **Debian / Ubuntu (.deb):** download the latest `tmproot_*_all.deb` from the
@@ -34,6 +48,7 @@ project.
     sudo make install            # to /usr/local; PREFIX=/usr to change
     sudo make uninstall          # to remove again
 
+`make install` also installs the man page and a bash completion file.
 Or just run `./tmproot` straight from the checkout; nothing needs installing.
 Build your own package with `make deb` (needs `debhelper`).
 
@@ -47,6 +62,8 @@ Build your own package with `make deb` (needs `debhelper`).
     ./tmproot -b ~/src:/src:ro -- make test   # bind a host path (read-only) into the sandbox
 
 Run `tmproot --help` (or `man tmproot` once installed) for every option.
+`--size` must be above zero and a percentage (of total RAM) at most 100%, so a
+RAM layer can never be configured to be unlimited.
 
 ## Sessions
 
